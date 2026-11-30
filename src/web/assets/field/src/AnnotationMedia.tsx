@@ -9,6 +9,7 @@ type Props = {
   annotation: Annotation;
   media: Record<string, MediaAsset>;
   readOnly: boolean;
+  sources: string[] | null;
   onChange: (patch: Partial<Annotation>) => void;
   onAssetsChosen: (assets: MediaAsset[]) => void;
 };
@@ -17,6 +18,7 @@ export default function AnnotationMedia({
   annotation,
   media,
   readOnly,
+  sources,
   onChange,
   onAssetsChosen,
 }: Props) {
@@ -44,8 +46,13 @@ export default function AnnotationMedia({
     };
 
   // The modal's Upload button adds new files as assets too.
-  const chooseImages = useAssetModal("image", true, addChosen("image"));
-  const chooseAudio = useAssetModal("audio", true, addChosen("audio"));
+  const chooseImages = useAssetModal(
+    "image",
+    true,
+    sources,
+    addChosen("image"),
+  );
+  const chooseAudio = useAssetModal("audio", true, sources, addChosen("audio"));
 
   const setYoutube = () => {
     const id = parseYoutubeId(youtubeDraft);

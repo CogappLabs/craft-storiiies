@@ -16,6 +16,7 @@ declare const Craft: {
     elementType: string,
     settings: {
       multiSelect?: boolean;
+      sources?: string[] | null;
       criteria?: Record<string, unknown>;
       onSelect: (elements: CraftElementInfo[]) => void;
     },

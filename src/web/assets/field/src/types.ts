@@ -55,6 +55,8 @@ export type MediaAsset = {
 export type FieldProps = {
   inputId: string;
   readOnly: boolean;
+  /** Element source keys the asset modals are limited to, or null for all. */
+  sources: string[] | null;
   value: StoryValue;
   manifestUrl: string | null;
   asset: AssetPreview | null;

@@ -7,6 +7,7 @@ import { useRef } from "react";
 export function useAssetModal(
   kind: "image" | "audio",
   multiSelect: boolean,
+  sources: string[] | null,
   onSelect: (elements: CraftElementInfo[]) => void,
 ) {
   const modal = useRef<CraftModal | null>(null);
@@ -20,6 +21,7 @@ export function useAssetModal(
     }
     modal.current = Craft.createElementSelectorModal("craft\\elements\\Asset", {
       multiSelect,
+      sources,
       criteria: { kind: [kind] },
       onSelect: (elements) => latest.current(elements),
     });

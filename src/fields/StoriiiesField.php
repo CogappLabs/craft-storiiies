@@ -9,6 +9,7 @@ use craft\base\ElementInterface;
 use craft\base\Field;
 use craft\elements\Asset;
 use craft\gql\GqlEntityRegistry;
+use craft\helpers\Cp;
 use craft\helpers\Html;
 use craft\helpers\Json;
 use GraphQL\Type\Definition\ObjectType;
@@ -20,6 +21,13 @@ class StoriiiesField extends Field
     /** Formats browsers display, so the editor can show the file without converting it. */
     private const WEB_FORMATS = ['jpg', 'jpeg', 'png', 'webp', 'gif', 'avif'];
     private const PREVIEW_MAX = 4096;
+
+    /**
+     * UIDs of the volumes the image and media can come from and be uploaded to, or "*" for any volume with public URLs.
+     *
+     * @var string|string[]
+     */
+    public string|array $volumes = '*';
 
     public static function displayName(): string
     {
@@ -44,6 +52,25 @@ class StoriiiesField extends Field
     public function useFieldset(): bool
     {
         return true;
+    }
+
+    public function getSettingsHtml(): ?string
+    {
+        $options = [];
+        foreach (Craft::$app->getVolumes()->getAllVolumes() as $volume) {
+            if ($volume->getFs()->hasUrls) {
+                $options[] = ['label' => $volume->name, 'value' => $volume->uid];
+            }
+        }
+        return Cp::checkboxSelectFieldHtml([
+            'label' => Craft::t('storiiies', 'Volumes'),
+            'instructions' => Craft::t('storiiies', 'Where the image and annotation media can be chosen from and uploaded to. Only volumes with public URLs are listed, because the image is published.'),
+            'id' => 'volumes',
+            'name' => 'volumes',
+            'options' => $options,
+            'values' => $this->volumes,
+            'showAllOption' => true,
+        ]);
     }
 
     public function normalizeValue(mixed $value, ?ElementInterface $element): Story
@@ -77,8 +104,15 @@ class StoriiiesField extends Field
             [
                 function(ElementInterface $element) use ($handle) {
                     $story = $element->getFieldValue($handle);
-                    if ($story instanceof Story && $story->hasImage() && !$story->validate()) {
+                    if (!$story instanceof Story || !$story->hasImage()) {
+                        return;
+                    }
+                    if (!$story->validate()) {
                         $element->addError("field:$handle", implode(' ', $story->getErrorSummary(false)));
+                    }
+                    $volumeUid = $story->getAsset()?->getVolume()->uid;
+                    if ($volumeUid !== null && $this->volumes !== '*' && !in_array($volumeUid, (array)$this->volumes, true)) {
+                        $element->addError("field:$handle", Craft::t('storiiies', 'Choose an image from one of this field’s volumes.'));
                     }
                 },
             ],
@@ -181,6 +215,9 @@ class StoriiiesField extends Field
         $props = [
             'inputId' => "$namespacedId-value",
             'readOnly' => $readOnly,
+            'sources' => $this->volumes === '*'
+                ? null
+                : array_map(fn(string $uid) => "volume:$uid", (array)$this->volumes),
             'value' => $story->toStorage(),
             'manifestUrl' => $story->getManifestUrl(),
             'asset' => $asset ? self::assetPreview($asset) : null,

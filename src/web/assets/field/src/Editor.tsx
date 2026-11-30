@@ -73,6 +73,7 @@ async function readInfoJson(url: string) {
 export default function Editor({
   inputId,
   readOnly,
+  sources,
   value: initial,
   manifestUrl,
   asset: initialAsset,
@@ -185,32 +186,37 @@ export default function Editor({
     [],
   );
 
-  const chooseAsset = useAssetModal("image", false, async ([element]) => {
-    if (!element) return;
-    try {
-      const { data } = await Craft.sendActionRequest<AssetPreview>(
-        "POST",
-        "storiiies/editor/asset",
-        { data: { assetId: element.id } },
-      );
-      setAsset(data);
-      setImageError(null);
-      setStory((s) => ({
-        ...s,
-        assetId: data.id,
-        infoJsonUrl: null,
-        width: data.width,
-        height: data.height,
-        serviceType: null,
-        serviceProfile: null,
-        annotations: clampAnnotations(s.annotations, data.width, data.height),
-      }));
-    } catch (e) {
-      const message = (e as { response?: { data?: { message?: string } } })
-        .response?.data?.message;
-      Craft.cp.displayError(message ?? t("That image can’t be used."));
-    }
-  });
+  const chooseAsset = useAssetModal(
+    "image",
+    false,
+    sources,
+    async ([element]) => {
+      if (!element) return;
+      try {
+        const { data } = await Craft.sendActionRequest<AssetPreview>(
+          "POST",
+          "storiiies/editor/asset",
+          { data: { assetId: element.id } },
+        );
+        setAsset(data);
+        setImageError(null);
+        setStory((s) => ({
+          ...s,
+          assetId: data.id,
+          infoJsonUrl: null,
+          width: data.width,
+          height: data.height,
+          serviceType: null,
+          serviceProfile: null,
+          annotations: clampAnnotations(s.annotations, data.width, data.height),
+        }));
+      } catch (e) {
+        const message = (e as { response?: { data?: { message?: string } } })
+          .response?.data?.message;
+        Craft.cp.displayError(message ?? t("That image can’t be used."));
+      }
+    },
+  );
 
   const applyUrl = async () => {
     const draft = urlDraft.trim();
@@ -469,6 +475,7 @@ export default function Editor({
                 {ann.id === selectedId ? (
                   <AnnotationMedia
                     annotation={ann}
+                    sources={sources}
                     media={media}
                     readOnly={readOnly}
                     onChange={(patch) => updateAnnotation(ann.id, patch)}
