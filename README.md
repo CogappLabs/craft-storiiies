@@ -4,6 +4,8 @@ A Craft CMS 5 field for authoring [Storiiies](https://github.com/CogappLabs/Stor
 
 Authors pick an image, drop pins or draw regions on it, and write text for each annotation. Annotations can carry images and audio from Craft assets, and a YouTube video.
 
+![The Storiiies field in the Craft control panel: a IIIF image of a market square with four regions drawn on it, one selected with resize handles](docs/screenshots/editor.jpg)
+
 ## Requirements
 
 - Craft CMS 5
@@ -35,6 +37,8 @@ Add a **Storiiies** field to an entry type. In the field:
 4. Write the text, and add images, audio or a YouTube link to the selected annotation.
 5. Under **Story settings**, set the summary for the title slide, the text panel corner and region markers.
 
+![The annotation list: each annotation has its text, and the selected one shows its images, audio and YouTube video as Craft element chips](docs/screenshots/annotations.png)
+
 The manifest uses the entry title as its label.
 
 ### URLs
@@ -47,6 +51,8 @@ The manifest uses the entry title as its label.
 Asset images are served without tiles: the `info.json` lists a few whole-image sizes, halving from full size, which OpenSeadragon turns into a zoom pyramid. Each size is resized on first request and cached in `storage/runtime/storiiies`. Only assets in volumes with public URLs are served.
 
 ### Templates
+
+![StoriiiesViewer playing the story on the front end, zoomed to the fountain with the text panel in the top-right corner](docs/screenshots/viewer.jpg)
 
 The field value is a `cogapp\storiiies\models\Story`:
 
