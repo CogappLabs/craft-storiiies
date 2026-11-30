@@ -8,13 +8,19 @@ use Craft;
 use craft\base\ElementInterface;
 use craft\base\Field;
 use craft\elements\Asset;
+use craft\gql\GqlEntityRegistry;
 use craft\helpers\Html;
 use craft\helpers\Json;
-use craft\helpers\UrlHelper;
+use GraphQL\Type\Definition\ObjectType;
+use GraphQL\Type\Definition\Type;
 use yii\db\Schema;
 
 class StoriiiesField extends Field
 {
+    /** Formats browsers display, so the editor can show the file without converting it. */
+    private const WEB_FORMATS = ['jpg', 'jpeg', 'png', 'webp', 'gif', 'avif'];
+    private const PREVIEW_MAX = 4096;
+
     public static function displayName(): string
     {
         return 'Storiiies';
@@ -28,6 +34,16 @@ class StoriiiesField extends Field
     public static function dbType(): string
     {
         return Schema::TYPE_JSON;
+    }
+
+    public static function phpType(): string
+    {
+        return Story::class;
+    }
+
+    public function useFieldset(): bool
+    {
+        return true;
     }
 
     public function normalizeValue(mixed $value, ?ElementInterface $element): Story
@@ -61,11 +77,44 @@ class StoriiiesField extends Field
             [
                 function(ElementInterface $element) use ($handle) {
                     $story = $element->getFieldValue($handle);
-                    if ($story instanceof Story && !$story->validate()) {
+                    if ($story instanceof Story && $story->hasImage() && !$story->validate()) {
                         $element->addError("field:$handle", implode(' ', $story->getErrorSummary(false)));
                     }
                 },
             ],
+        ];
+    }
+
+    /**
+     * @return Type|array<string, mixed>
+     */
+    public function getContentGqlType(): Type|array
+    {
+        $type = GqlEntityRegistry::getOrCreate('StoriiiesStory', fn() => new ObjectType([
+            'name' => 'StoriiiesStory',
+            'fields' => [
+                'manifestUrl' => Type::string(),
+                'mode' => Type::string(),
+                'summary' => Type::string(),
+                'annotationCount' => [
+                    'type' => Type::int(),
+                    'resolve' => fn(Story $story) => count($story->annotations),
+                ],
+                'viewerOptions' => [
+                    'type' => Type::string(),
+                    'description' => 'StoriiiesViewer options, as JSON.',
+                    'resolve' => fn(Story $story) => Json::encode($story->getViewerOptions()),
+                ],
+            ],
+        ]));
+
+        return [
+            'name' => $this->handle,
+            'type' => $type,
+            'resolve' => function(ElementInterface $source) {
+                $story = $source->getFieldValue((string)$this->handle);
+                return $story instanceof Story && $story->hasImage() ? $story : null;
+            },
         ];
     }
 
@@ -79,25 +128,64 @@ class StoriiiesField extends Field
 
     protected function inputHtml(mixed $value, ?ElementInterface $element, bool $inline): string
     {
+        return $this->editorHtml($value, false);
+    }
+
+    public function getStaticHtml(mixed $value, ElementInterface $element): string
+    {
+        return $this->editorHtml($value, true);
+    }
+
+    /**
+     * What the editor needs to show an asset: a URL the browser can display
+     * (converted to JPEG and capped in size where needed) and the asset's real
+     * pixel size, which annotation coordinates are in.
+     *
+     * @return array{id: int, title: string, thumbUrl: string|null, url: string|null, width: int, height: int}
+     */
+    public static function assetPreview(Asset $asset): array
+    {
+        $width = (int)$asset->getWidth();
+        $height = (int)$asset->getHeight();
+        $webFormat = in_array(strtolower($asset->getExtension()), self::WEB_FORMATS, true);
+        $url = $webFormat && max($width, $height) <= self::PREVIEW_MAX
+            ? $asset->getUrl()
+            : $asset->getUrl(array_filter([
+                'width' => self::PREVIEW_MAX,
+                'height' => self::PREVIEW_MAX,
+                'mode' => 'fit',
+                'format' => $webFormat ? null : 'jpg',
+            ]));
+
+        return [
+            'id' => (int)$asset->id,
+            'title' => (string)$asset->title,
+            'thumbUrl' => Craft::$app->getAssets()->getThumbUrl($asset, 120),
+            'url' => $url,
+            'width' => $width,
+            'height' => $height,
+        ];
+    }
+
+    private function editorHtml(mixed $value, bool $readOnly): string
+    {
         $view = Craft::$app->getView();
         $view->registerAssetBundle(FieldAsset::class);
+        $view->registerTranslations('storiiies', array_map('strval', array_keys(require dirname(__DIR__) . '/translations/en/storiiies.php')));
 
         $id = $this->getInputId();
         $namespacedId = $view->namespaceInputId($id);
         $story = $value instanceof Story ? $value : Story::fromArray([]);
+        $asset = $story->getAsset();
 
         $props = [
             'inputId' => "$namespacedId-value",
+            'readOnly' => $readOnly,
             'value' => $story->toStorage(),
-            'assetInfoJsonUrl' => UrlHelper::siteUrl('storiiies/iiif/__ID__/info.json'),
             'manifestUrl' => $story->getManifestUrl(),
-            'asset' => ($asset = $story->getAsset()) ? [
-                'id' => $asset->id,
-                'title' => $asset->title,
-                'thumbUrl' => Craft::$app->getAssets()->getThumbUrl($asset, 120),
-            ] : null,
+            'asset' => $asset ? self::assetPreview($asset) : null,
             // Cast so an empty map encodes as {}, not [].
-            'mediaAssets' => (object)array_map(fn($media) => [
+            'mediaAssets' => (object)array_map(fn(Asset $media) => [
                 'id' => $media->id,
                 'title' => $media->title,
                 'kind' => $media->kind,
@@ -107,7 +195,7 @@ class StoriiiesField extends Field
 
         $view->registerJs('window.StoriiiesField.mount(' . Json::encode("#$namespacedId") . ', ' . Json::encode($props) . ');');
 
-        return Html::hiddenInput((string)$this->handle, Json::encode($story->toStorage()), ['id' => "$id-value"])
-            . Html::tag('div', '', ['id' => $id, 'class' => 'storiiies-field']);
+        $hiddenInput = $readOnly ? '' : Html::hiddenInput((string)$this->handle, Json::encode($story->toStorage()), ['id' => "$id-value"]);
+        return $hiddenInput . Html::tag('div', '', ['id' => $id, 'class' => 'storiiies-field']);
     }
 }

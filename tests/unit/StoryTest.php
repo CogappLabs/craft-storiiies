@@ -43,8 +43,8 @@ class StoryTest extends TestCase
         ]]);
 
         $this->assertSame([
-            ['id' => 'a', 'x' => 11, 'y' => 20, 'width' => 30, 'height' => 0, 'text' => 'Gate', 'imageIds' => [], 'audioIds' => [], 'youtubeId' => null],
-            ['id' => 'b', 'x' => 0, 'y' => 0, 'width' => 0, 'height' => 0, 'text' => '', 'imageIds' => [], 'audioIds' => [], 'youtubeId' => null],
+            ['id' => 'a', 'x' => 11, 'y' => 20, 'width' => 30, 'height' => 1, 'text' => 'Gate', 'imageIds' => [], 'audioIds' => [], 'youtubeId' => null],
+            ['id' => 'b', 'x' => 0, 'y' => 0, 'width' => 1, 'height' => 1, 'text' => '', 'imageIds' => [], 'audioIds' => [], 'youtubeId' => null],
         ], $story->annotations);
     }
 
@@ -59,6 +59,38 @@ class StoryTest extends TestCase
         $this->assertNull($story->annotations[0]['youtubeId']);
     }
 
+    public function testAnnotationsAreKeptOnTheImage(): void
+    {
+        $story = Story::fromArray([
+            'infoJsonUrl' => 'https://example.org/iiif/a/info.json',
+            'width' => 1000,
+            'height' => 500,
+            'annotations' => [
+                ['id' => 'off', 'x' => 900, 'y' => -20, 'width' => 300, 'height' => 100],
+                ['id' => 'huge', 'x' => 0, 'y' => 0, 'width' => 5000, 'height' => 5000],
+                ['id' => 'beyond', 'x' => 2700, 'y' => 1700, 'width' => 500, 'height' => 500],
+            ],
+        ]);
+
+        $this->assertSame(['x' => 700, 'y' => 0, 'width' => 300, 'height' => 100], array_intersect_key($story->annotations[0], array_flip(['x', 'y', 'width', 'height'])));
+        $this->assertSame(['x' => 0, 'y' => 0, 'width' => 1000, 'height' => 500], array_intersect_key($story->annotations[1], array_flip(['x', 'y', 'width', 'height'])));
+        $this->assertSame(['x' => 500, 'y' => 0, 'width' => 500, 'height' => 500], array_intersect_key($story->annotations[2], array_flip(['x', 'y', 'width', 'height'])));
+    }
+
+    public function testPinsHaveNoSize(): void
+    {
+        $story = Story::fromArray(['mode' => 'pin', 'annotations' => [['id' => 'p', 'x' => 5, 'y' => 6, 'width' => 40, 'height' => 40]]]);
+
+        $this->assertSame(0, $story->annotations[0]['width']);
+        $this->assertSame(0, $story->annotations[0]['height']);
+    }
+
+    public function testServiceTypeIsOnlyKeptForExternalImages(): void
+    {
+        $this->assertNull(Story::fromArray(['assetId' => 3, 'serviceType' => 'ImageService2'])->serviceType);
+        $this->assertNull(Story::fromArray(['infoJsonUrl' => 'https://x.test/info.json', 'serviceType' => 'Nope'])->serviceType);
+    }
+
     public function testStorageRoundTrips(): void
     {
         $data = [
@@ -66,6 +98,8 @@ class StoryTest extends TestCase
             'infoJsonUrl' => 'https://example.org/iiif/a/info.json',
             'width' => 4000,
             'height' => 3000,
+            'serviceType' => 'ImageService2',
+            'serviceProfile' => 'http://iiif.io/api/image/2/level2.json',
             'mode' => 'pin',
             'summary' => 'A walk round the keep',
             'infoPosition' => 'bottom-right',

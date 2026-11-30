@@ -2,6 +2,8 @@
 
 namespace cogapp\storiiies\models;
 
+use cogapp\storiiies\iiif\TileStore;
+use Craft;
 use craft\base\ElementInterface;
 use craft\base\Model;
 use craft\elements\Asset;
@@ -10,27 +12,31 @@ use craft\helpers\UrlHelper;
 /**
  * The value of a Storiiies field: one image and the annotations on it.
  *
- * The image is either a Craft asset, served as IIIF level 0 by IiifController,
- * or an external IIIF Image API service.
+ * The image is either a Craft asset, served as IIIF level 0 tiles by
+ * IiifController, or an external IIIF Image API service.
  */
 class Story extends Model
 {
     public const MODES = ['region', 'pin'];
     public const INFO_POSITIONS = ['top-left', 'top-right', 'bottom-left', 'bottom-right'];
+    public const SERVICE_TYPES = ['ImageService2', 'ImageService3'];
 
     /**
      * Margin the viewer leaves around a region it zooms to, as a fraction of
-     * the region's size on each side. Authors draw tight boxes, and without
-     * it the box edges land on the viewer edges.
+     * the region's size on each side, because authors draw tight boxes.
      */
     public const REGION_PADDING = 0.15;
 
     public ?int $assetId = null;
     public ?string $infoJsonUrl = null;
 
-    /** Pixel size of an external image, read from its info.json by the editor. */
+    /** Pixel size of the image, set by the editor once the image has loaded. */
     public ?int $width = null;
     public ?int $height = null;
+
+    /** An external service's Image API version and profile, read from its info.json by the editor. */
+    public ?string $serviceType = null;
+    public ?string $serviceProfile = null;
 
     public string $mode = 'region';
     public string $summary = '';
@@ -63,8 +69,12 @@ class Story extends Model
         $story->assetId = is_numeric($data['assetId'] ?? null) ? (int)$data['assetId'] : null;
         $url = $data['infoJsonUrl'] ?? null;
         $story->infoJsonUrl = $story->assetId === null && is_string($url) && $url !== '' ? $url : null;
-        $story->width = is_numeric($data['width'] ?? null) ? (int)$data['width'] : null;
-        $story->height = is_numeric($data['height'] ?? null) ? (int)$data['height'] : null;
+        $story->width = is_numeric($data['width'] ?? null) && $data['width'] > 0 ? (int)$data['width'] : null;
+        $story->height = is_numeric($data['height'] ?? null) && $data['height'] > 0 ? (int)$data['height'] : null;
+        if ($story->infoJsonUrl !== null) {
+            $story->serviceType = in_array($data['serviceType'] ?? null, self::SERVICE_TYPES, true) ? $data['serviceType'] : null;
+            $story->serviceProfile = is_string($data['serviceProfile'] ?? null) ? $data['serviceProfile'] : null;
+        }
         $story->mode = in_array($data['mode'] ?? null, self::MODES, true) ? $data['mode'] : 'region';
         $story->summary = is_string($data['summary'] ?? null) ? $data['summary'] : '';
         $story->infoPosition = in_array($data['infoPosition'] ?? null, self::INFO_POSITIONS, true) ? $data['infoPosition'] : 'top-left';
@@ -77,10 +87,12 @@ class Story extends Model
             }
             $story->annotations[] = [
                 'id' => $annotation['id'],
-                'x' => (int)round((float)($annotation['x'] ?? 0)),
-                'y' => (int)round((float)($annotation['y'] ?? 0)),
-                'width' => (int)round((float)($annotation['width'] ?? 0)),
-                'height' => (int)round((float)($annotation['height'] ?? 0)),
+                ...$story->clampRect(
+                    (int)round((float)($annotation['x'] ?? 0)),
+                    (int)round((float)($annotation['y'] ?? 0)),
+                    (int)round((float)($annotation['width'] ?? 0)),
+                    (int)round((float)($annotation['height'] ?? 0)),
+                ),
                 'text' => is_string($annotation['text'] ?? null) ? $annotation['text'] : '',
                 'imageIds' => self::ids($annotation['imageIds'] ?? null),
                 'audioIds' => self::ids($annotation['audioIds'] ?? null),
@@ -91,6 +103,29 @@ class Story extends Model
         }
 
         return $story;
+    }
+
+    /**
+     * Pins have no size and regions at least a pixel; both stay on the image when its size is known.
+     *
+     * @return array{x: int, y: int, width: int, height: int}
+     */
+    private function clampRect(int $x, int $y, int $width, int $height): array
+    {
+        if ($this->mode === 'pin') {
+            [$width, $height] = [0, 0];
+        } else {
+            [$width, $height] = [max(1, $width), max(1, $height)];
+        }
+        $x = max(0, $x);
+        $y = max(0, $y);
+        if ($this->width !== null && $this->height !== null) {
+            $width = min($width, $this->width);
+            $height = min($height, $this->height);
+            $x = min($x, $this->width - $width);
+            $y = min($y, $this->height - $height);
+        }
+        return ['x' => max(0, $x), 'y' => max(0, $y), 'width' => $width, 'height' => $height];
     }
 
     /**
@@ -114,6 +149,8 @@ class Story extends Model
             'infoJsonUrl' => $this->infoJsonUrl,
             'width' => $this->width,
             'height' => $this->height,
+            'serviceType' => $this->serviceType,
+            'serviceProfile' => $this->serviceProfile,
             'mode' => $this->mode,
             'summary' => $this->summary,
             'infoPosition' => $this->infoPosition,
@@ -125,6 +162,11 @@ class Story extends Model
     public function hasImage(): bool
     {
         return $this->assetId !== null || $this->infoJsonUrl !== null;
+    }
+
+    public function getElement(): ?ElementInterface
+    {
+        return $this->element;
     }
 
     public function getAsset(): ?Asset
@@ -162,12 +204,15 @@ class Story extends Model
     }
 
     /**
-     * The IIIF Image API service id, without "/info.json".
+     * The IIIF Image API service id, without "/info.json". An asset's includes its
+     * version, so replacing the file changes every tile URL.
      */
     public function getImageServiceUrl(): ?string
     {
-        if ($this->assetId !== null) {
-            return UrlHelper::siteUrl("storiiies/iiif/$this->assetId", null, null, $this->element?->siteId);
+        $asset = $this->getAsset();
+        if ($asset !== null) {
+            $version = TileStore::version($asset);
+            return UrlHelper::siteUrl("storiiies/iiif/$asset->id-$version", null, null, $this->element?->siteId);
         }
         if ($this->infoJsonUrl !== null) {
             return preg_replace('#/?(info\.json)?$#', '', $this->infoJsonUrl);
@@ -176,22 +221,25 @@ class Story extends Model
     }
 
     /**
+     * Null when the image is a deleted asset or an external image whose size the editor hasn't read.
+     *
      * @return array{0: int, 1: int}|null
      */
     public function getImageSize(): ?array
     {
-        $asset = $this->getAsset();
-        if ($asset !== null) {
-            $width = $asset->getWidth();
-            $height = $asset->getHeight();
+        if ($this->assetId !== null) {
+            $asset = $this->getAsset();
+            $width = $asset?->getWidth();
+            $height = $asset?->getHeight();
             return $width && $height ? [(int)$width, (int)$height] : null;
         }
         return $this->width && $this->height ? [$this->width, $this->height] : null;
     }
 
     /**
-     * Null until the element is saved, because the URL needs its UID. Drafts
-     * and revisions get the canonical entry's URL, which serves the live version.
+     * Null until the element is saved, because the URL needs its UID. A draft or
+     * revision gets its own ID as a parameter, which only users who can view
+     * it can load.
      */
     public function getManifestUrl(): ?string
     {
@@ -199,9 +247,13 @@ class Story extends Model
         if ($uid === null || $this->fieldHandle === null || !$this->hasImage()) {
             return null;
         }
+        $params = array_filter([
+            'draftId' => $this->element->draftId,
+            'revisionId' => $this->element->revisionId,
+        ]);
         return UrlHelper::siteUrl(
             "storiiies/manifest/$uid/$this->fieldHandle",
-            null,
+            $params ?: null,
             null,
             $this->element->siteId,
         );
@@ -227,7 +279,21 @@ class Story extends Model
     protected function defineRules(): array
     {
         return [
-            [['infoJsonUrl'], 'url', 'validSchemes' => ['https', 'http']],
+            [['infoJsonUrl'], function(string $attribute) {
+                $url = (string)$this->$attribute;
+                $scheme = parse_url($url, PHP_URL_SCHEME);
+                if (!filter_var($url, FILTER_VALIDATE_URL) || !in_array($scheme, ['http', 'https'], true)) {
+                    $this->addError($attribute, Craft::t('storiiies', 'The IIIF image URL must be an http or https URL.'));
+                }
+            }],
+            [['assetId'], function(string $attribute) {
+                $asset = $this->getAsset();
+                if ($asset === null) {
+                    $this->addError($attribute, Craft::t('storiiies', 'The image asset no longer exists.'));
+                } elseif (!TileStore::canTile($asset) || !$asset->getVolume()->getFs()->hasUrls) {
+                    $this->addError($attribute, Craft::t('storiiies', 'Choose a JPEG, PNG, WebP or TIFF image from a volume with public URLs.'));
+                }
+            }],
         ];
     }
 }

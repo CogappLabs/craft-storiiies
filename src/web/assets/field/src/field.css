@@ -190,10 +190,45 @@
   font-weight: bold;
 }
 
-.storiiies-settings > .field {
+.storiiies-settings-fields > .field {
   margin-top: var(--m);
 }
 
 .storiiies-zoom .btn {
   background-color: var(--white, #fff);
+}
+
+.storiiies-settings-fields {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.storiiies-image-error {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: auto;
+  min-height: 160px;
+  padding: var(--l);
+  background: var(--gray-050);
+  text-align: center;
+}
+
+button.storiiies-place-layer {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+}
+
+button.storiiies-place-layer:focus-visible {
+  outline: 3px solid var(--blue-500);
+  outline-offset: -3px;
+}
+
+.storiiies-place-hint {
+  display: block;
 }

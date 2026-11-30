@@ -25,6 +25,8 @@ export type StoryValue = {
   infoJsonUrl: string | null;
   width: number | null;
   height: number | null;
+  serviceType: "ImageService2" | "ImageService3" | null;
+  serviceProfile: string | null;
   mode: Mode;
   summary: string;
   infoPosition: InfoPosition;
@@ -32,10 +34,15 @@ export type StoryValue = {
   annotations: Annotation[];
 };
 
-export type AssetSummary = {
+/** Mirrors StoriiiesField::assetPreview() in PHP. */
+export type AssetPreview = {
   id: number;
   title: string;
   thumbUrl: string | null;
+  /** Displayable in a browser; may be a smaller JPEG than the original. */
+  url: string | null;
+  width: number;
+  height: number;
 };
 
 export type MediaAsset = {
@@ -47,11 +54,10 @@ export type MediaAsset = {
 
 export type FieldProps = {
   inputId: string;
+  readOnly: boolean;
   value: StoryValue;
-  /** Contains __ID__ in place of the asset id. */
-  assetInfoJsonUrl: string;
   manifestUrl: string | null;
-  asset: AssetSummary | null;
+  asset: AssetPreview | null;
   /** Keyed by asset ID. */
   mediaAssets: Record<string, MediaAsset>;
 };

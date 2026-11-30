@@ -1,11 +1,14 @@
 import { useState } from "react";
 import Chip from "./Chip";
+import { useAssetModal } from "./selectorModal";
+import { t } from "./t";
 import type { Annotation, MediaAsset } from "./types";
 import { parseYoutubeId } from "./youtube";
 
 type Props = {
   annotation: Annotation;
   media: Record<string, MediaAsset>;
+  readOnly: boolean;
   onChange: (patch: Partial<Annotation>) => void;
   onAssetsChosen: (assets: MediaAsset[]) => void;
 };
@@ -13,36 +16,36 @@ type Props = {
 export default function AnnotationMedia({
   annotation,
   media,
+  readOnly,
   onChange,
   onAssetsChosen,
 }: Props) {
   const [youtubeDraft, setYoutubeDraft] = useState("");
   const [youtubeError, setYoutubeError] = useState(false);
 
+  const addChosen =
+    (kind: "image" | "audio") => (elements: CraftElementInfo[]) => {
+      const chosen = elements.map((element) => {
+        const img = element.$element[0]?.querySelector("img");
+        return {
+          id: element.id,
+          title: element.label,
+          kind,
+          thumbUrl: img?.currentSrc || img?.src || null,
+        };
+      });
+      onAssetsChosen(chosen);
+      const key = kind === "image" ? "imageIds" : "audioIds";
+      const ids = [...annotation[key]];
+      for (const { id } of chosen) {
+        if (!ids.includes(id)) ids.push(id);
+      }
+      onChange({ [key]: ids });
+    };
+
   // The modal's Upload button adds new files as assets too.
-  const choose = (kind: "image" | "audio") =>
-    Craft.createElementSelectorModal("craft\\elements\\Asset", {
-      multiSelect: true,
-      criteria: { kind: [kind] },
-      onSelect: (elements) => {
-        const chosen = elements.map((element) => {
-          const img = element.$element[0]?.querySelector("img");
-          return {
-            id: element.id,
-            title: element.label,
-            kind,
-            thumbUrl: img?.currentSrc || img?.src || null,
-          };
-        });
-        onAssetsChosen(chosen);
-        const key = kind === "image" ? "imageIds" : "audioIds";
-        const ids = [...annotation[key]];
-        for (const { id } of chosen) {
-          if (!ids.includes(id)) ids.push(id);
-        }
-        onChange({ [key]: ids });
-      },
-    });
+  const chooseImages = useAssetModal("image", true, addChosen("image"));
+  const chooseAudio = useAssetModal("audio", true, addChosen("audio"));
 
   const setYoutube = () => {
     const id = parseYoutubeId(youtubeDraft);
@@ -58,15 +61,20 @@ export default function AnnotationMedia({
       <ul className="elements chips chips-small">
         {annotation[key].map((id) => {
           const asset = media[id];
-          const title = asset?.title ?? `Asset ${id}`;
+          const title = asset?.title ?? t("Asset {id}", { id });
           return (
             <li key={id}>
               <Chip
                 label={title}
                 thumbUrl={asset?.thumbUrl}
-                removeLabel={`Remove ${title}`}
-                onRemove={() =>
-                  onChange({ [key]: annotation[key].filter((x) => x !== id) })
+                removeLabel={t("Remove {title}", { title })}
+                onRemove={
+                  readOnly
+                    ? undefined
+                    : () =>
+                        onChange({
+                          [key]: annotation[key].filter((x) => x !== id),
+                        })
                 }
               />
             </li>
@@ -75,39 +83,42 @@ export default function AnnotationMedia({
       </ul>
     );
 
-  const addButton = (kind: "image" | "audio", label: string) => (
-    <button
-      type="button"
-      className="btn dashed add icon small"
-      onClick={() => choose(kind)}
-    >
-      {label}
-    </button>
-  );
+  const addButton = (onClick: () => void, label: string) =>
+    !readOnly && (
+      <button
+        type="button"
+        className="btn dashed add icon small"
+        onClick={onClick}
+      >
+        {label}
+      </button>
+    );
 
   return (
     <div className="storiiies-media">
       <div className="field">
         <div className="heading">
-          <span className="storiiies-media-label">Images</span>
+          <span className="storiiies-media-label">{t("Images")}</span>
         </div>
         <div className="input">
           {chips("imageIds")}
-          {addButton("image", "Add an image")}
+          {addButton(chooseImages, t("Add an image"))}
         </div>
       </div>
       <div className="field">
         <div className="heading">
-          <span className="storiiies-media-label">Audio</span>
+          <span className="storiiies-media-label">{t("Audio")}</span>
         </div>
         <div className="input">
           {chips("audioIds")}
-          {addButton("audio", "Add audio")}
+          {addButton(chooseAudio, t("Add audio"))}
         </div>
       </div>
       <div className="field">
         <div className="heading">
-          <label htmlFor={`${annotation.id}-youtube`}>YouTube video</label>
+          <label htmlFor={`${annotation.id}-youtube`}>
+            {t("YouTube video")}
+          </label>
         </div>
         <div className="input">
           {annotation.youtubeId ? (
@@ -124,42 +135,46 @@ export default function AnnotationMedia({
                     </a>
                   }
                   thumbUrl={`https://i.ytimg.com/vi/${annotation.youtubeId}/default.jpg`}
-                  removeLabel="Remove YouTube video"
-                  onRemove={() => onChange({ youtubeId: null })}
+                  removeLabel={t("Remove YouTube video")}
+                  onRemove={
+                    readOnly ? undefined : () => onChange({ youtubeId: null })
+                  }
                 />
               </li>
             </ul>
           ) : (
-            <div className="flex flex-nowrap">
-              <input
-                id={`${annotation.id}-youtube`}
-                type="url"
-                className={`text fullwidth${youtubeError ? " error" : ""}`}
-                placeholder="https://www.youtube.com/watch?v=…"
-                aria-invalid={youtubeError}
-                aria-describedby={
-                  youtubeError ? `${annotation.id}-youtube-error` : undefined
-                }
-                value={youtubeDraft}
-                onChange={(e) => {
-                  setYoutubeDraft(e.target.value);
-                  setYoutubeError(false);
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    e.preventDefault();
-                    setYoutube();
+            !readOnly && (
+              <div className="flex flex-nowrap">
+                <input
+                  id={`${annotation.id}-youtube`}
+                  type="url"
+                  className={`text fullwidth${youtubeError ? " error" : ""}`}
+                  placeholder="https://www.youtube.com/watch?v=…"
+                  aria-invalid={youtubeError}
+                  aria-describedby={
+                    youtubeError ? `${annotation.id}-youtube-error` : undefined
                   }
-                }}
-              />
-              <button type="button" className="btn" onClick={setYoutube}>
-                Add
-              </button>
-            </div>
+                  value={youtubeDraft}
+                  onChange={(e) => {
+                    setYoutubeDraft(e.target.value);
+                    setYoutubeError(false);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      setYoutube();
+                    }
+                  }}
+                />
+                <button type="button" className="btn" onClick={setYoutube}>
+                  {t("Add")}
+                </button>
+              </div>
+            )
           )}
           {youtubeError && (
             <ul className="errors" id={`${annotation.id}-youtube-error`}>
-              <li>That isn’t a YouTube video URL.</li>
+              <li>{t("That isn’t a YouTube video URL.")}</li>
             </ul>
           )}
         </div>

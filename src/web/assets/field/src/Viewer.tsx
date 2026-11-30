@@ -1,17 +1,15 @@
 import OpenSeadragon from "openseadragon";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { drawRect, getScale, readRect, windowToImage } from "./geometry";
 import {
   ARROW_STEPS,
   applyResize,
   clampRect,
-  drawRect,
   getHandlePositions,
-  getScale,
   handleCursors,
   type ResizeHandle,
-  readRect,
-  windowToImage,
-} from "./geometry";
+} from "./rect";
+import { t } from "./t";
 import type { Annotation, Mode, Rect } from "./types";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -29,7 +27,11 @@ const STROKE = { normal: 2, selected: 3, underlayExtra: 2 };
 const MIN_DRAG = 8;
 
 type Props = {
-  tileSource: string;
+  /** An info.json URL, or an OpenSeadragon tile source object. */
+  tileSource: string | object;
+  /** Changes when tileSource does; the viewer is rebuilt on change. */
+  sourceKey: string;
+  readOnly: boolean;
   annotations: Annotation[];
   mode: Mode;
   selectedId: string | null;
@@ -39,6 +41,7 @@ type Props = {
   onPlace: (rect: Rect) => void;
   onCancelPlace: () => void;
   onImageSize: (width: number, height: number) => void;
+  onError: () => void;
 };
 
 type DragInfo = {
@@ -52,6 +55,8 @@ type DragInfo = {
 
 export default function Viewer({
   tileSource,
+  sourceKey,
+  readOnly,
   annotations,
   mode,
   selectedId,
@@ -61,13 +66,14 @@ export default function Viewer({
   onPlace,
   onCancelPlace,
   onImageSize,
+  onError,
 }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const viewerRef = useRef<OpenSeadragon.Viewer | null>(null);
   const groupRef = useRef<SVGGElement | null>(null);
   const dragRef = useRef<DragInfo | null>(null);
   const placeStartRef = useRef<{ x: number; y: number } | null>(null);
-  const keySaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const placeLayerRef = useRef<HTMLButtonElement>(null);
   // Clicking a shape in the viewer selects it without zooming to it.
   const skipFitRef = useRef(false);
   const [size, setSize] = useState<{ width: number; height: number } | null>(
@@ -75,8 +81,8 @@ export default function Viewer({
   );
   const [draft, setDraft] = useState<Rect | null>(null);
 
-  const callbacks = useRef({ onSelect, onUpdate, onImageSize });
-  callbacks.current = { onSelect, onUpdate, onImageSize };
+  const callbacks = useRef({ onSelect, onUpdate, onImageSize, onError });
+  callbacks.current = { onSelect, onUpdate, onImageSize, onError };
   const annotationsRef = useRef(annotations);
   annotationsRef.current = annotations;
 
@@ -87,6 +93,7 @@ export default function Viewer({
     return scale > 0 ? 6 / scale : 60;
   }, []);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: tileSource is a new object each render, so sourceKey says when it changed.
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
@@ -144,6 +151,10 @@ export default function Viewer({
       callbacks.current.onImageSize(content.x, content.y);
     });
 
+    viewer.addHandler("open-failed", () => {
+      if (!disposed) callbacks.current.onError();
+    });
+
     viewer.addHandler("canvas-click", (event) => {
       if ((event as unknown as { quick?: boolean }).quick) {
         callbacks.current.onSelect(null);
@@ -159,7 +170,7 @@ export default function Viewer({
       viewerRef.current = null;
       setSize(null);
     };
-  }, [tileSource]);
+  }, [sourceKey]);
 
   useEffect(() => {
     const g = groupRef.current;
@@ -220,16 +231,23 @@ export default function Viewer({
       shape.setAttribute("stroke-width", String(strokeWidth));
       shape.setAttribute("vector-effect", "non-scaling-stroke");
       shape.style.pointerEvents = "auto";
-      shape.style.cursor = isSelected ? "move" : "pointer";
+      shape.style.cursor = isSelected && !readOnly ? "move" : "pointer";
       const title = document.createElementNS(SVG_NS, "title");
       title.textContent = `${index + 1}. ${ann.text}`;
       shape.appendChild(title);
 
-      if (isSelected) {
+      if (isSelected && !readOnly) {
         shape.setAttribute("tabindex", "0");
         shape.setAttribute(
           "aria-label",
-          `Annotation ${index + 1}: arrow keys move it${mode === "region" ? ", shift and arrow keys resize it" : ""}`,
+          mode === "region"
+            ? t(
+                "Annotation {number}: arrow keys move it, shift and arrow keys resize it",
+                { number: index + 1 },
+              )
+            : t("Annotation {number}: arrow keys move it", {
+                number: index + 1,
+              }),
         );
         shape.addEventListener("keydown", (e) => {
           const step = ARROW_STEPS[e.key];
@@ -260,12 +278,7 @@ export default function Viewer({
                   imageHeight,
                 );
           drawRect(group, next);
-
-          // One update per burst of key presses rather than one per press.
-          if (keySaveTimerRef.current) clearTimeout(keySaveTimerRef.current);
-          keySaveTimerRef.current = setTimeout(() => {
-            callbacks.current.onUpdate(ann.id, next);
-          }, 400);
+          callbacks.current.onUpdate(ann.id, next);
         });
         focusTarget = shape;
       }
@@ -277,6 +290,7 @@ export default function Viewer({
           callbacks.current.onSelect(ann.id);
           return;
         }
+        if (readOnly) return;
         const viewer = viewerRef.current;
         if (!viewer) return;
         const start = windowToImage(viewer, e.clientX, e.clientY);
@@ -293,7 +307,7 @@ export default function Viewer({
       });
       group.appendChild(shape);
 
-      if (isSelected && mode === "region") {
+      if (isSelected && mode === "region" && !readOnly) {
         const handles = getHandlePositions(ann.x, ann.y, ann.width, ann.height);
         for (const [handle, pos] of Object.entries(handles) as [
           ResizeHandle,
@@ -333,7 +347,7 @@ export default function Viewer({
     }
 
     if (hadFocus) focusTarget?.focus();
-  }, [size, annotations, mode, selectedId, getHandleRadius]);
+  }, [size, annotations, mode, selectedId, readOnly, getHandleRadius]);
 
   useEffect(() => {
     if (!size) return;
@@ -438,13 +452,45 @@ export default function Viewer({
   }, [selectedId]);
 
   useEffect(() => {
-    if (!placing) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onCancelPlace();
+    if (placing) placeLayerRef.current?.focus();
+  }, [placing]);
+
+  // For keyboard users: a pin at the centre of the view, or a box a fifth of its size.
+  const placeAtCentre = () => {
+    const viewer = viewerRef.current;
+    if (!viewer || !size) return;
+    skipFitRef.current = true;
+    const visible = viewer.viewport.viewportToImageRectangle(
+      viewer.viewport.getBounds(),
+    );
+    const centre = {
+      x: visible.x + visible.width / 2,
+      y: visible.y + visible.height / 2,
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [placing, onCancelPlace]);
+    if (mode === "pin") {
+      onPlace({
+        x: Math.min(Math.max(centre.x, 0), size.width),
+        y: Math.min(Math.max(centre.y, 0), size.height),
+        width: 0,
+        height: 0,
+      });
+      return;
+    }
+    const side = Math.min(visible.width, visible.height) / 5;
+    onPlace(
+      clampRect(
+        {
+          x: centre.x - side / 2,
+          y: centre.y - side / 2,
+          width: side,
+          height: side,
+        },
+        "move",
+        size.width,
+        size.height,
+      ),
+    );
+  };
 
   const imagePoint = (e: React.PointerEvent) => {
     const viewer = viewerRef.current;
@@ -529,8 +575,21 @@ export default function Viewer({
     <div className="storiiies-viewer-wrap">
       <div ref={containerRef} className="storiiies-viewer" />
       {placing && (
-        <div
+        <button
+          type="button"
+          ref={placeLayerRef}
           className="storiiies-place-layer"
+          aria-label={t("Place the annotation at the centre of the view")}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") {
+              // Keep Escape from also closing a slideout the field sits in.
+              e.stopPropagation();
+              onCancelPlace();
+            } else if (e.key === "Enter" || e.key === " ") {
+              e.preventDefault();
+              placeAtCentre();
+            }
+          }}
           onPointerDown={(e) => {
             e.currentTarget.setPointerCapture(e.pointerId);
             placeStartRef.current = imagePoint(e);
@@ -549,20 +608,23 @@ export default function Viewer({
           onPointerUp={finishPlace}
         >
           {draftBox && <div className="storiiies-draft" style={draftBox} />}
-          <p className="storiiies-place-hint">
+          <span className="storiiies-place-hint">
             {mode === "pin"
-              ? "Click to drop a pin."
-              : "Drag to draw a region, or click for a default box."}{" "}
-            Esc cancels.
-          </p>
-        </div>
+              ? t(
+                  "Click to drop a pin, or press Enter for the centre. Esc cancels.",
+                )
+              : t(
+                  "Drag to draw a region, click for a default box, or press Enter for the centre. Esc cancels.",
+                )}
+          </span>
+        </button>
       )}
       {size && (
         <div className="storiiies-zoom">
           <button
             type="button"
             className="btn small"
-            aria-label="Zoom in"
+            aria-label={t("Zoom in")}
             onClick={() => viewerRef.current?.viewport.zoomBy(1.5)}
           >
             +
@@ -570,7 +632,7 @@ export default function Viewer({
           <button
             type="button"
             className="btn small"
-            aria-label="Zoom out"
+            aria-label={t("Zoom out")}
             onClick={() => viewerRef.current?.viewport.zoomBy(0.67)}
           >
             −
@@ -580,7 +642,7 @@ export default function Viewer({
             className="btn small"
             onClick={() => viewerRef.current?.viewport.goHome()}
           >
-            Fit
+            {t("Fit")}
           </button>
         </div>
       )}
