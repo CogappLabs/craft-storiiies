@@ -30,4 +30,7 @@ jobs:
       - run: npm ci
       - run: npm run lint
       - run: npm run typecheck
+      - run: npm test
       - run: npm run build
+      # The built editor is committed, so it must match the source.
+      - run: git diff --exit-code src/web/assets/field/dist
