@@ -74,7 +74,7 @@ for (const el of document.querySelectorAll("[data-storiiies-manifest]")) {
 }
 ```
 
-`viewerOptions` holds `infoPosition` and `regionMarkers`. They aren't part of IIIF, so only StoriiiesViewer reads them, and only builds that support them.
+`viewerOptions` holds `infoPosition`, `regionMarkers` and `regionPadding`. They aren't part of IIIF, so only StoriiiesViewer reads them, and only builds that support them. `regionPadding` (0.15) leaves a margin around each region when the viewer zooms to it, so the manifest keeps the exact box the author drew.
 
 ### Manifest output
 

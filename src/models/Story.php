@@ -18,6 +18,13 @@ class Story extends Model
     public const MODES = ['region', 'pin'];
     public const INFO_POSITIONS = ['top-left', 'top-right', 'bottom-left', 'bottom-right'];
 
+    /**
+     * Margin the viewer leaves around a region it zooms to, as a fraction of
+     * the region's size on each side. Authors draw tight boxes, and without
+     * it the box edges land on the viewer edges.
+     */
+    public const REGION_PADDING = 0.15;
+
     public ?int $assetId = null;
     public ?string $infoJsonUrl = null;
 
@@ -203,13 +210,14 @@ class Story extends Model
     /**
      * StoriiiesViewer options that aren't part of the IIIF manifest.
      *
-     * @return array{infoPosition: string, regionMarkers: bool}
+     * @return array{infoPosition: string, regionMarkers: bool, regionPadding: float}
      */
     public function getViewerOptions(): array
     {
         return [
             'infoPosition' => $this->infoPosition,
             'regionMarkers' => $this->regionMarkers,
+            'regionPadding' => self::REGION_PADDING,
         ];
     }
 
