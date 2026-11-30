@@ -52,6 +52,7 @@ class Story extends Model
 
     private ?ElementInterface $element = null;
     private ?string $fieldHandle = null;
+    private ?string $tilesFs = null;
     private ?Asset $asset = null;
 
     /** @var array<int, Asset>|null */
@@ -59,12 +60,14 @@ class Story extends Model
 
     /**
      * @param array<string, mixed> $data
+     * @param string|null $tilesFs The field's tile filesystem handle; null or empty for local storage
      */
-    public static function fromArray(array $data, ?ElementInterface $element = null, ?string $fieldHandle = null): self
+    public static function fromArray(array $data, ?ElementInterface $element = null, ?string $fieldHandle = null, ?string $tilesFs = null): self
     {
         $story = new self();
         $story->element = $element;
         $story->fieldHandle = $fieldHandle;
+        $story->tilesFs = $tilesFs === '' ? null : $tilesFs;
 
         $story->assetId = is_numeric($data['assetId'] ?? null) ? (int)$data['assetId'] : null;
         $url = $data['infoJsonUrl'] ?? null;
@@ -169,6 +172,11 @@ class Story extends Model
         return $this->element;
     }
 
+    public function getTilesFs(): ?string
+    {
+        return $this->tilesFs;
+    }
+
     public function getAsset(): ?Asset
     {
         if ($this->assetId === null) {
@@ -211,8 +219,7 @@ class Story extends Model
     {
         $asset = $this->getAsset();
         if ($asset !== null) {
-            $version = TileStore::version($asset);
-            return UrlHelper::siteUrl("storiiies/iiif/$asset->id-$version", null, null, $this->element?->siteId);
+            return TileStore::serviceUrl($asset, $this->tilesFs, $this->element?->siteId);
         }
         if ($this->infoJsonUrl !== null) {
             return preg_replace('#/?(info\.json)?$#', '', $this->infoJsonUrl);

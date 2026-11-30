@@ -28,36 +28,41 @@ class TileGridTest extends TestCase
         $this->assertSame(['column' => 2, 'row' => 1, 'x' => 1024, 'y' => 512, 'width' => 76, 'height' => 88], end($tiles));
     }
 
-    public function testTileForRegionAcceptsTheGridAndBothSizeForms(): void
+    /**
+     * The paths are the ones OpenSeadragon builds in IIIFTileSource::getTileUrl for an Image API 3 service.
+     */
+    public function testFilesUseThePathsOpenSeadragonRequests(): void
     {
-        $grid = new TileGrid(6000, 4000);
+        $files = (new TileGrid(6000, 4000))->files();
 
-        $this->assertSame([1, 2, 1], $grid->tileForRegion('1024,512,512,512', '512,512'));
-        $this->assertSame([1, 2, 1], $grid->tileForRegion('1024,512,512,512', '512,'));
-        $this->assertSame([1, 2, 1], $grid->tileForRegion('1024,512,512,512', 'max'));
-        $this->assertSame([4, 2, 0], $grid->tileForRegion('4096,0,1904,2048', '476,512'));
-        $this->assertSame([1, 11, 7], $grid->tileForRegion('5632,3584,368,416', '368,416'));
+        $this->assertSame(['scale' => 1, 'x' => 512, 'y' => 1024, 'width' => 512, 'height' => 512], $files['512,1024,512,512/512,512']);
+        $this->assertSame(['scale' => 4, 'x' => 1024, 'y' => 0, 'width' => 476, 'height' => 512], $files['4096,0,1904,2048/476,512']);
+        $this->assertSame(['scale' => 1, 'x' => 5632, 'y' => 3584, 'width' => 368, 'height' => 416], $files['5632,3584,368,416/368,416']);
+        $this->assertSame(['scale' => 16, 'x' => 0, 'y' => 0, 'width' => 375, 'height' => 250], $files['full/375,250']);
+        $this->assertSame(['scale' => 1, 'x' => 0, 'y' => 0, 'width' => 6000, 'height' => 4000], $files['full/max']);
+        $this->assertArrayNotHasKey('full/6000,4000', $files);
     }
 
-    public function testTileForRegionRejectsOffGridRequests(): void
+    public function testFilesForASmallImageAreTheWholeImage(): void
     {
-        $grid = new TileGrid(6000, 4000);
-
-        $this->assertNull($grid->tileForRegion('100,100,512,512', '512,512'));
-        $this->assertNull($grid->tileForRegion('1024,512,512,512', '300,300'));
-        $this->assertNull($grid->tileForRegion('1024,512,512,512', 'pct:50'));
-        $this->assertNull($grid->tileForRegion('6144,0,512,512', '512,512'));
-        $this->assertNull($grid->tileForRegion('full', '512,512'));
+        $this->assertSame(['full/max'], array_keys((new TileGrid(500, 300))->files()));
     }
 
-    public function testScaleForFullRegionMatchesLevelsWithinAPixel(): void
+    public function testATileCoveringTheWholeImageHasRegionFull(): void
     {
-        $grid = new TileGrid(6000, 4000);
+        $files = (new TileGrid(1000, 512))->files();
 
-        $this->assertSame(1, $grid->scaleForFullRegion('max'));
-        $this->assertSame(16, $grid->scaleForFullRegion('375,250'));
-        $this->assertSame(16, $grid->scaleForFullRegion('376,'));
-        $this->assertNull($grid->scaleForFullRegion('400,300'));
-        $this->assertNull($grid->scaleForFullRegion('!400,400'));
+        $this->assertArrayHasKey('full/500,256', $files);
+        $this->assertArrayHasKey('0,0,512,512/512,512', $files);
+        $this->assertArrayHasKey('512,0,488,512/488,512', $files);
+    }
+
+    public function testInfoJsonListsTilesAndSmallerSizes(): void
+    {
+        $info = (new TileGrid(6000, 4000))->infoJson('https://example.test/iiif/1-2');
+
+        $this->assertSame('level0', $info['profile']);
+        $this->assertSame([1, 2, 4, 8, 16], $info['tiles'][0]['scaleFactors']);
+        $this->assertSame(['width' => 3000, 'height' => 2000], end($info['sizes']));
     }
 }

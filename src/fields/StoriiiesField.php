@@ -30,6 +30,11 @@ class StoriiiesField extends Field
      */
     public string|array $volumes = '*';
 
+    /**
+     * Handle of the filesystem tiles are published to, or empty for this server's storage folder.
+     */
+    public string $tilesFs = '';
+
     public static function displayName(): string
     {
         return 'Storiiies';
@@ -71,7 +76,38 @@ class StoriiiesField extends Field
             'options' => $options,
             'values' => $this->volumes,
             'showAllOption' => true,
+        ]) . Cp::selectFieldHtml([
+            'label' => Craft::t('storiiies', 'Tile filesystem'),
+            'instructions' => Craft::t('storiiies', 'Where image tiles are published. Use a filesystem with public URLs, such as S3, when the site runs on more than one server or its disk is replaced on deploy. Its bucket must allow cross-origin GET requests.'),
+            'id' => 'tilesFs',
+            'name' => 'tilesFs',
+            'options' => [
+                ['label' => Craft::t('storiiies', 'This server’s storage folder'), 'value' => ''],
+                ...array_values(array_map(
+                    fn($fs) => ['label' => $fs->name, 'value' => $fs->handle],
+                    array_filter(Craft::$app->getFs()->getAllFilesystems(), fn($fs) => $fs->hasUrls),
+                )),
+            ],
+            'value' => $this->tilesFs,
         ]);
+    }
+
+    /**
+     * @return array<int, mixed>
+     */
+    protected function defineRules(): array
+    {
+        $rules = parent::defineRules();
+        $rules[] = [['tilesFs'], function(string $attribute) {
+            if ($this->tilesFs === '') {
+                return;
+            }
+            $fs = Craft::$app->getFs()->getFilesystemByHandle($this->tilesFs);
+            if ($fs === null || !$fs->hasUrls) {
+                $this->addError($attribute, Craft::t('storiiies', 'Choose a filesystem with public URLs.'));
+            }
+        }];
+        return $rules;
     }
 
     public function normalizeValue(mixed $value, ?ElementInterface $element): Story
@@ -82,7 +118,7 @@ class StoriiiesField extends Field
         if (is_string($value) && $value !== '') {
             $value = Json::decodeIfJson($value);
         }
-        return Story::fromArray(is_array($value) ? $value : [], $element, $this->handle);
+        return Story::fromArray(is_array($value) ? $value : [], $element, $this->handle, $this->tilesFs);
     }
 
     public function serializeValue(mixed $value, ?ElementInterface $element): mixed
@@ -162,7 +198,7 @@ class StoriiiesField extends Field
         $story = $element->getFieldValue((string)$this->handle);
         $asset = $story instanceof Story ? $story->getAsset() : null;
         if ($asset !== null) {
-            TileStore::queue($asset);
+            TileStore::queue($asset, $this->tilesFs === '' ? null : $this->tilesFs);
         }
     }
 

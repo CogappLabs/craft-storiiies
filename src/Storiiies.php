@@ -44,9 +44,11 @@ class Storiiies extends Plugin
             Assets::class,
             Assets::EVENT_AFTER_REPLACE_ASSET,
             function(ReplaceAssetEvent $event) {
-                // Only assets a story has used have tiles to replace.
-                if (TileStore::hasAnyVersion((int)$event->asset->id)) {
-                    TileStore::queue($event->asset);
+                // Only replace tiles where a story has published them.
+                foreach (TileStore::targets() as $fsHandle) {
+                    if (TileStore::hasAnyVersion((int)$event->asset->id, $fsHandle)) {
+                        TileStore::queue($event->asset, $fsHandle);
+                    }
                 }
             }
         );
@@ -57,7 +59,7 @@ class Storiiies extends Plugin
             function(ElementEvent $event) {
                 if ($event->element instanceof Asset) {
                     // Trashed images stop being served, but restoring one brings its tiles back.
-                    TileStore::remove((int)$event->element->id, !$event->element->hardDelete);
+                    TileStore::remove($event->element, !$event->element->hardDelete);
                 }
             }
         );
@@ -66,8 +68,10 @@ class Storiiies extends Plugin
             Elements::class,
             Elements::EVENT_AFTER_RESTORE_ELEMENT,
             function(ElementEvent $event) {
-                if ($event->element instanceof Asset && TileStore::wasTrashed((int)$event->element->id)) {
-                    TileStore::queue($event->element);
+                if ($event->element instanceof Asset) {
+                    foreach (TileStore::takeTrashedTargets((int)$event->element->id) as $fsHandle) {
+                        TileStore::queue($event->element, $fsHandle);
+                    }
                 }
             }
         );

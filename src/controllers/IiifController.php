@@ -11,8 +11,9 @@ use yii\web\NotFoundHttpException;
 use yii\web\Response;
 
 /**
- * Serves tiles GenerateTiles has already cut. Requests never resize anything,
- * and only assets used by a saved story have tiles to serve.
+ * Serves tiles GenerateTiles has published to local storage. Requests only
+ * read files: nothing is resized, and only assets used by a saved story have
+ * tiles. Fields that publish to a filesystem are served by that filesystem.
  */
 class IiifController extends Controller
 {
@@ -23,7 +24,12 @@ class IiifController extends Controller
 
     public function actionInfo(int $assetId, int $version): Response
     {
-        $grid = $this->grid($assetId, $version);
+        $sizeFile = TileStore::localDir($assetId, $version) . '/size.json';
+        if (!is_file($sizeFile)) {
+            throw new NotFoundHttpException('Image not found');
+        }
+        $size = Json::decode((string)file_get_contents($sizeFile));
+        $grid = new TileGrid((int)$size['width'], (int)$size['height']);
 
         $response = $this->response;
         $response->format = Response::FORMAT_RAW;
@@ -37,16 +43,11 @@ class IiifController extends Controller
 
     public function actionImage(int $assetId, int $version, string $region, string $size): Response
     {
-        $grid = $this->grid($assetId, $version);
-        $dir = TileStore::dir($assetId, $version);
-
-        if ($region === 'full') {
-            $scale = $grid->scaleForFullRegion($size) ?? throw new NotFoundHttpException('Size not available');
-            $path = "$dir/full-$scale.jpg";
-        } else {
-            [$scale, $column, $row] = $grid->tileForRegion($region, $size) ?? throw new NotFoundHttpException('Not a tile');
-            $path = "$dir/$scale/{$column}_$row.jpg";
+        // The patterns also keep the path inside the version's folder.
+        if (!preg_match('/^(full|\d+,\d+,\d+,\d+)$/', $region) || !preg_match('/^(max|\d+,\d+)$/', $size)) {
+            throw new NotFoundHttpException('Not a tile');
         }
+        $path = TileStore::localDir($assetId, $version) . "/$region/$size/0/default.jpg";
         if (!is_file($path)) {
             throw new NotFoundHttpException('Tile not found');
         }
@@ -59,15 +60,5 @@ class IiifController extends Controller
             ->set('Access-Control-Allow-Origin', '*')
             ->set('Cache-Control', self::CACHE_CONTROL);
         return $response;
-    }
-
-    private function grid(int $assetId, int $version): TileGrid
-    {
-        $sizeFile = TileStore::dir($assetId, $version) . '/size.json';
-        if (!is_file($sizeFile)) {
-            throw new NotFoundHttpException('Image not found');
-        }
-        $size = Json::decode((string)file_get_contents($sizeFile));
-        return new TileGrid((int)$size['width'], (int)$size['height']);
     }
 }

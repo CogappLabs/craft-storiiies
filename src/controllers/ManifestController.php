@@ -155,10 +155,10 @@ class ManifestController extends Controller
     private function requireTiles(Story $story): void
     {
         $asset = $story->getAsset();
-        if ($asset === null || TileStore::isReady((int)$asset->id, TileStore::version($asset))) {
+        if ($asset === null || TileStore::isReady((int)$asset->id, TileStore::version($asset), $story->getTilesFs())) {
             return;
         }
-        TileStore::queue($asset);
+        TileStore::queue($asset, $story->getTilesFs());
         $this->response->getHeaders()
             ->set('Retry-After', '10')
             ->set('Cache-Control', 'no-store');

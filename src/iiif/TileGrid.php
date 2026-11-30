@@ -67,56 +67,45 @@ final class TileGrid
     }
 
     /**
-     * The scale factor a `full` region request asks for, or null if it isn't one of ours.
-     */
-    public function scaleForFullRegion(string $size): ?int
-    {
-        $requested = self::parseSize($size);
-        if ($requested === false) {
-            return null;
-        }
-        if ($requested === null) {
-            return 1;
-        }
-        foreach ($this->scaleFactors() as $scale) {
-            if (self::sizeMatches($requested, ...$this->levelSize($scale))) {
-                return $scale;
-            }
-        }
-        return null;
-    }
-
-    /**
-     * Only regions on the tile grid are tiles, so a client can't ask for arbitrary crops.
+     * Every file a level 0 service publishes, keyed by its path under the
+     * service URL (without "/0/default.jpg"). Paths are exactly what
+     * OpenSeadragon requests from an Image API 3 service, so the files can be
+     * served statically: a level that fits in one tile is asked for whole, a
+     * tile covering the whole image has region "full", and full size is "max".
      *
-     * @return array{0: int, 1: int, 2: int}|null Scale factor, column and row
+     * @return array<string, array{scale: int, x: int, y: int, width: int, height: int}> Crops in the level's pixels
      */
-    public function tileForRegion(string $region, string $size): ?array
+    public function files(): array
     {
-        if (!preg_match('/^(\d+),(\d+),(\d+),(\d+)$/', $region, $m)) {
-            return null;
-        }
-        [, $x, $y, $w, $h] = array_map('intval', $m);
-        $requested = self::parseSize($size);
-        if ($requested === false) {
-            return null;
-        }
-
+        $files = [];
         foreach ($this->scaleFactors() as $scale) {
-            $span = self::TILE * $scale;
-            if ($x % $span !== 0 || $y % $span !== 0 || $x >= $this->width || $y >= $this->height
-                || $w !== min($span, $this->width - $x) || $h !== min($span, $this->height - $y)) {
+            [$levelWidth, $levelHeight] = $this->levelSize($scale);
+            $whole = ['scale' => $scale, 'x' => 0, 'y' => 0, 'width' => $levelWidth, 'height' => $levelHeight];
+            $files['full/' . $this->sizeName($levelWidth, $levelHeight)] = $whole;
+            if ($levelWidth < self::TILE && $levelHeight < self::TILE) {
                 continue;
             }
-            [$levelWidth, $levelHeight] = $this->levelSize($scale);
-            $tileWidth = min(self::TILE, $levelWidth - intdiv($x, $scale));
-            $tileHeight = min(self::TILE, $levelHeight - intdiv($y, $scale));
-            $fullSize = $requested === null && $scale === 1;
-            if ($fullSize || ($requested !== null && self::sizeMatches($requested, $tileWidth, $tileHeight))) {
-                return [$scale, intdiv($x, $span), intdiv($y, $span)];
+            foreach ($this->tiles($scale) as $tile) {
+                $x = $tile['x'] * $scale;
+                $y = $tile['y'] * $scale;
+                $w = min(self::TILE * $scale, $this->width - $x);
+                $h = min(self::TILE * $scale, $this->height - $y);
+                $region = $x === 0 && $y === 0 && $w === $this->width && $h === $this->height ? 'full' : "$x,$y,$w,$h";
+                $files[$region . '/' . $this->sizeName($tile['width'], $tile['height'])] = [
+                    'scale' => $scale,
+                    'x' => $tile['x'],
+                    'y' => $tile['y'],
+                    'width' => $tile['width'],
+                    'height' => $tile['height'],
+                ];
             }
         }
-        return null;
+        return $files;
+    }
+
+    private function sizeName(int $width, int $height): string
+    {
+        return $width === $this->width && $height === $this->height ? 'max' : "$width,$height";
     }
 
     /**
@@ -132,42 +121,16 @@ final class TileGrid
             'profile' => 'level0',
             'width' => $this->width,
             'height' => $this->height,
+            // Full size is only published as "max", so it isn't listed as a size.
             'sizes' => array_map(function(int $scale) {
                 [$w, $h] = $this->levelSize($scale);
                 return ['width' => $w, 'height' => $h];
-            }, array_reverse($this->scaleFactors())),
+            }, array_reverse(array_slice($this->scaleFactors(), 1))),
             'tiles' => [[
                 'width' => self::TILE,
                 'height' => self::TILE,
                 'scaleFactors' => $this->scaleFactors(),
             ]],
         ];
-    }
-
-    /**
-     * Accepts "w," as well as "w,h": IIIF 2 clients send that form to level 0 services.
-     *
-     * @return array{0: int, 1: int|null}|null|false Null for "max", false when unsupported
-     */
-    private static function parseSize(string $size): array|null|false
-    {
-        if ($size === 'max') {
-            return null;
-        }
-        if (!preg_match('/^(\d+),(\d*)$/', $size, $m)) {
-            return false;
-        }
-        return [(int)$m[1], $m[2] === '' ? null : (int)$m[2]];
-    }
-
-    /**
-     * Matches within a pixel, because clients round level sizes differently.
-     *
-     * @param array{0: int, 1: int|null} $requested
-     */
-    private static function sizeMatches(array $requested, int $width, int $height): bool
-    {
-        [$w, $h] = $requested;
-        return abs($w - $width) <= 1 && ($h === null || abs($h - $height) <= 1);
     }
 }
