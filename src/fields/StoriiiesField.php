@@ -96,7 +96,7 @@ class StoriiiesField extends Field
                 'title' => $asset->title,
                 'thumbUrl' => Craft::$app->getAssets()->getThumbUrl($asset, 120),
             ] : null,
-            // An object even when empty, so the editor always gets a map.
+            // Cast so an empty map encodes as {}, not [].
             'mediaAssets' => (object)array_map(fn($media) => [
                 'id' => $media->id,
                 'title' => $media->title,

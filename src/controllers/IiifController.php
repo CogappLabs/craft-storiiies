@@ -17,14 +17,8 @@ use yii\web\Response;
 
 /**
  * Serves image assets as IIIF Image API 3 level 0: 512px tiles at halving
- * scale factors, plus the whole image at each scale.
- *
- * Nothing is made until it's asked for. The first request at a scale resizes
- * the asset to that scale and cuts all of its tiles in one pass, under a
- * mutex, because a viewer asks for many tiles of a level at once. Everything
- * is cached in runtime storage and keyed by the asset's modified date.
- * Requests off the tile grid get a 404, so a client can't ask for arbitrary
- * crops or sizes.
+ * scale factors, plus the whole image at each scale, made on first request and
+ * cached in runtime storage under the asset's modified date.
  */
 class IiifController extends Controller
 {
@@ -121,8 +115,6 @@ class IiifController extends Controller
     }
 
     /**
-     * 1, 2, 4… until the whole image fits in one tile.
-     *
      * @return list<int>
      */
     private function scaleFactors(int $width, int $height): array
@@ -145,7 +137,7 @@ class IiifController extends Controller
     }
 
     /**
-     * Parses "max", "w,h" or "w," (IIIF 2 style, which OpenSeadragon 4 sends to level 0 services).
+     * Accepts "w," as well as "w,h": IIIF 2 clients send that form to level 0 services.
      *
      * @return array{0: int, 1: int|null}|null Null for "max"
      */
@@ -189,6 +181,8 @@ class IiifController extends Controller
     }
 
     /**
+     * Only regions on the tile grid are tiles, so a client can't ask for arbitrary crops.
+     *
      * @return array{0: int, 1: int, 2: int}|null Scale factor, column and row
      */
     private function tileForRegion(int $width, int $height, string $region, string $size): ?array
@@ -216,9 +210,6 @@ class IiifController extends Controller
         return null;
     }
 
-    /**
-     * The asset resized to a scale factor, made on first request.
-     */
     private function levelImage(Asset $asset, string $dir, int $scale): string
     {
         $path = "$dir/level-$scale.jpg";
@@ -241,6 +232,10 @@ class IiifController extends Controller
         return $path;
     }
 
+    /**
+     * Cuts every tile of a level in one pass, under a mutex, because a viewer
+     * requests many tiles of a level at once.
+     */
     private function cutTiles(Asset $asset, string $dir, int $scale): void
     {
         $mutex = Craft::$app->getMutex();
