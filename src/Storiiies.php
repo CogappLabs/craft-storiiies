@@ -30,7 +30,7 @@ class Storiiies extends Plugin
             function(RegisterUrlRulesEvent $event) {
                 $event->rules['storiiies/manifest/<elementUid:[0-9a-f-]{36}>/<fieldHandle:[A-Za-z0-9_]+>'] = 'storiiies/manifest/index';
                 $event->rules['storiiies/iiif/<assetId:\d+>/info.json'] = 'storiiies/iiif/info';
-                $event->rules['storiiies/iiif/<assetId:\d+>/full/<width:\d+>,<height:\d*>/0/default.jpg'] = 'storiiies/iiif/image';
+                $event->rules['storiiies/iiif/<assetId:\d+>/<region:[^/]+>/<size:[^/]+>/0/default.jpg'] = 'storiiies/iiif/image';
             }
         );
     }

@@ -48,7 +48,7 @@ The manifest uses the entry title as its label.
 | `/storiiies/manifest/{entryUid}/{fieldHandle}` | The IIIF manifest for the live entry |
 | `/storiiies/iiif/{assetId}/info.json` | An image asset as a IIIF Image API 3 level 0 service |
 
-Asset images are served without tiles: the `info.json` lists a few whole-image sizes, halving from full size, which OpenSeadragon turns into a zoom pyramid. Each size is resized on first request and cached in `storage/runtime/storiiies`. Only assets in volumes with public URLs are served.
+Asset images are served as 512px tiles at halving scale factors, so a viewer only downloads the part of a large image it shows. Nothing is made in advance: the first request at a scale resizes the asset to that scale and cuts all its tiles in one pass, which takes a few seconds for the full resolution of a large image. After that, tiles come from the cache in `storage/runtime/storiiies`, keyed by the asset's modified date. Requests off the tile grid get a 404. Only assets in volumes with public URLs are served.
 
 ### Templates
 
