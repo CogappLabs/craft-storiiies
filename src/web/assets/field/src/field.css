@@ -1,0 +1,198 @@
+.storiiies-editor,
+.storiiies-empty {
+  display: flex;
+  flex-direction: column;
+  gap: var(--m);
+}
+
+.storiiies-empty {
+  align-items: flex-start;
+}
+
+.storiiies-empty p {
+  margin: 0;
+}
+
+.storiiies-empty .flex {
+  width: 100%;
+}
+
+.storiiies-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s);
+}
+
+.storiiies-image {
+  min-width: 0;
+}
+
+.storiiies-mode {
+  display: flex;
+  gap: var(--m);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.storiiies-mode:disabled {
+  opacity: 0.5;
+}
+
+.storiiies-viewer-wrap {
+  position: relative;
+  height: 480px;
+  border-radius: var(--large-border-radius);
+  overflow: hidden;
+  background: var(--gray-800, #1f2937);
+}
+
+.storiiies-viewer {
+  width: 100%;
+  height: 100%;
+}
+
+.storiiies-overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.storiiies-overlay .annotation-underlay {
+  pointer-events: none;
+}
+
+.storiiies-overlay :focus-visible {
+  outline: none;
+  filter: drop-shadow(0 0 3px var(--blue-500));
+}
+
+.storiiies-place-layer {
+  position: absolute;
+  inset: 0;
+  cursor: crosshair;
+  touch-action: none;
+}
+
+.storiiies-draft {
+  position: absolute;
+  border: 2px solid var(--blue-500);
+  box-shadow: 0 0 0 2px rgb(0 0 0 / 0.6);
+  pointer-events: none;
+}
+
+.storiiies-place-hint {
+  position: absolute;
+  top: var(--s);
+  left: 50%;
+  transform: translateX(-50%);
+  margin: 0;
+  padding: var(--xs) var(--s);
+  border-radius: var(--small-border-radius);
+  background: rgb(0 0 0 / 0.7);
+  color: #fff;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.storiiies-zoom {
+  position: absolute;
+  right: var(--s);
+  bottom: var(--s);
+  display: flex;
+  gap: var(--xs);
+}
+
+.storiiies-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--xs);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.storiiies-list > li {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s);
+  padding: var(--s);
+  border: 1px solid var(--hairline-color);
+  border-radius: var(--large-border-radius);
+  background: var(--bg-color, #fff);
+}
+
+.storiiies-list > li.is-selected {
+  border-color: var(--blue-500);
+  box-shadow: 0 0 0 1px var(--blue-500);
+}
+
+.storiiies-number {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--gray-200);
+  color: var(--text-color);
+  font-weight: bold;
+  cursor: pointer;
+}
+
+.storiiies-list > li.is-selected .storiiies-number {
+  background: var(--blue-500);
+  color: #fff;
+}
+
+.storiiies-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--s);
+  min-width: 0;
+}
+
+.storiiies-body .field {
+  margin: 0;
+}
+
+.storiiies-media {
+  display: flex;
+  flex-direction: column;
+  gap: var(--m);
+}
+
+.storiiies-media .elements:not(:empty) {
+  margin-bottom: var(--xs);
+}
+
+.storiiies-media-label {
+  font-weight: bold;
+}
+
+.storiiies-media-summary {
+  margin: 0;
+}
+
+.storiiies-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--xs);
+}
+
+.storiiies-settings > summary {
+  cursor: pointer;
+  font-weight: bold;
+}
+
+.storiiies-settings > .field {
+  margin-top: var(--m);
+}
+
+.storiiies-zoom .btn {
+  background-color: var(--white, #fff);
+}

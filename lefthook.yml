@@ -1,0 +1,16 @@
+# Tools run in the testbed's DDEV container, where this repo is mounted at
+# /var/www/html/craft-storiiies, so the Linux node_modules and PHP match.
+pre-commit:
+  parallel: true
+  jobs:
+    - name: biome
+      glob: "*.{ts,tsx,css}"
+      run: cd ../craft5-ddev-plugin-dev && ddev exec --dir /var/www/html/craft-storiiies npx biome check --no-errors-on-unmatched {staged_files}
+
+    - name: typecheck
+      glob: "*.{ts,tsx}"
+      run: cd ../craft5-ddev-plugin-dev && ddev exec --dir /var/www/html/craft-storiiies npm run typecheck
+
+    - name: ecs
+      glob: "*.php"
+      run: cd ../craft5-ddev-plugin-dev && ddev exec --dir /var/www/html/craft-storiiies vendor/bin/ecs check {staged_files} --no-interaction
