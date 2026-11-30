@@ -50,6 +50,8 @@ The manifest uses the entry title as its label.
 
 Asset images are served as 512px tiles at halving scale factors, so a viewer only downloads the part of a large image it shows. The tiles are cut by a queue job when an element with a story is saved, and stored in `storage/storiiies/tiles/{assetId}/{version}`, where the version is the asset's modified time. Requests only ever read those files: an asset no story uses has no tiles to serve, and nothing is resized on request. Until the job has run, the manifest answers 503 with `Retry-After`. Replacing an asset's file queues new tiles and removes the old version; deleting the asset removes its tiles.
 
+Tiles are written to local disk, so this assumes one web server with persistent storage. On hosts that run several servers or replace the disk on each deploy, tiles would exist on one node or vanish; serving them from a shared filesystem is not supported yet. Keep `storage/storiiies` out of version control, as the rest of `storage` usually is.
+
 ### Templates
 
 ![StoriiiesViewer playing the story on the front end, zoomed to the fountain with the text panel in the top-right corner](docs/screenshots/viewer.jpg)

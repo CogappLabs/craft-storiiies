@@ -112,7 +112,9 @@ class ManifestController extends Controller
         $response->content = Json::encode($manifest);
         $response->getHeaders()
             ->set('Content-Type', 'application/ld+json;profile="http://iiif.io/api/presentation/3/context.json"')
-            ->set('Access-Control-Allow-Origin', '*');
+            ->set('Access-Control-Allow-Origin', '*')
+            // Live manifests change only when an author saves; drafts are per user.
+            ->set('Cache-Control', $element->getIsDraft() || $element->getIsRevision() ? 'private, no-store' : 'public, max-age=60');
         return $response;
     }
 
@@ -157,7 +159,9 @@ class ManifestController extends Controller
             return;
         }
         TileStore::queue($asset);
-        $this->response->getHeaders()->set('Retry-After', '10');
+        $this->response->getHeaders()
+            ->set('Retry-After', '10')
+            ->set('Cache-Control', 'no-store');
         throw new HttpException(503, 'The image is still being prepared.');
     }
 

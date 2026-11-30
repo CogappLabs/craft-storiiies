@@ -56,22 +56,45 @@ final class TileStore
     }
 
     /**
-     * Queues tile generation unless the tiles exist or a job was queued in the last hour.
+     * Queues tile generation unless the tiles exist or a job for them is pending.
      */
     public static function queue(Asset $asset): void
     {
         $version = self::version($asset);
-        $key = "storiiies-tiles-queued-$asset->id-$version";
+        $key = self::queuedKey((int)$asset->id, $version);
         $cache = Craft::$app->getCache();
         if (self::isReady((int)$asset->id, $version) || !self::canTile($asset) || $cache?->get($key)) {
             return;
         }
         Queue::push(new GenerateTiles(['assetId' => (int)$asset->id]));
-        $cache?->set($key, true, 3600);
+        // Outlives the job's time limit; the job clears it when it ends either way.
+        $cache?->set($key, true, GenerateTiles::TTR * 2);
     }
 
-    public static function remove(int $assetId): void
+    public static function queuedKey(int $assetId, int $version): string
     {
-        FileHelper::removeDirectory(self::root() . "/$assetId");
+        return "storiiies-tiles-queued-$assetId-$version";
+    }
+
+    /**
+     * Deletes an asset's tiles. A trashed asset keeps a marker, so restoring it regenerates them.
+     */
+    public static function remove(int $assetId, bool $trashed = false): void
+    {
+        $dir = self::root() . "/$assetId";
+        FileHelper::removeDirectory($dir);
+        if ($trashed) {
+            FileHelper::writeToFile("$dir/.trashed", '');
+        }
+    }
+
+    public static function wasTrashed(int $assetId): bool
+    {
+        $marker = self::root() . "/$assetId/.trashed";
+        if (!is_file($marker)) {
+            return false;
+        }
+        FileHelper::unlink($marker);
+        return true;
     }
 }

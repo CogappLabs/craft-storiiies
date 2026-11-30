@@ -279,13 +279,14 @@ class Story extends Model
     protected function defineRules(): array
     {
         return [
-            [['infoJsonUrl'], function(string $attribute) {
-                $url = (string)$this->$attribute;
-                $scheme = parse_url($url, PHP_URL_SCHEME);
-                if (!filter_var($url, FILTER_VALIDATE_URL) || !in_array($scheme, ['http', 'https'], true)) {
-                    $this->addError($attribute, Craft::t('storiiies', 'The IIIF image URL must be an http or https URL.'));
-                }
-            }],
+            [
+                ['infoJsonUrl'],
+                'url',
+                'validSchemes' => ['http', 'https'],
+                // Yii's default needs a dot in the host, which rejects localhost IIIF servers in development.
+                'pattern' => '/^{schemes}:\/\/([A-Z0-9][A-Z0-9_-]*)(\.[A-Z0-9][A-Z0-9_-]*)*(?::\d{1,5})?(?:$|[?\/#])/i',
+                'message' => Craft::t('storiiies', 'The IIIF image URL must be an http or https URL.'),
+            ],
             [['assetId'], function(string $attribute) {
                 $asset = $this->getAsset();
                 if ($asset === null) {

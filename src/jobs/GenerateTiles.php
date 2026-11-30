@@ -15,12 +15,16 @@ use Imagine\Image\Box;
 use Imagine\Image\Point;
 use Imagine\Imagick\Image as ImagickImage;
 use yii\base\Exception;
+use yii\queue\RetryableJobInterface;
 
 /**
  * Cuts an image asset into the IIIF level 0 tiles TileGrid describes.
  */
-class GenerateTiles extends BaseJob
+class GenerateTiles extends BaseJob implements RetryableJobInterface
 {
+    /** Seconds a run may take before the queue counts it as failed; large TIFFs are slow. */
+    public const TTR = 1800;
+
     private const JPEG_QUALITY = 85;
 
     public int $assetId;
@@ -28,14 +32,25 @@ class GenerateTiles extends BaseJob
     public function execute($queue): void
     {
         $asset = Asset::find()->id($this->assetId)->status(null)->one();
-        if (!$asset instanceof Asset || !TileStore::canTile($asset)) {
+        if (!$asset instanceof Asset) {
             return;
         }
         $version = TileStore::version($asset);
-        if (TileStore::isReady((int)$asset->id, $version)) {
-            return;
+        try {
+            if (TileStore::canTile($asset) && !TileStore::isReady((int)$asset->id, $version)) {
+                $this->generate($asset, $version, $queue);
+            }
+        } finally {
+            // However the run ends, a later request may queue it again.
+            Craft::$app->getCache()?->delete(TileStore::queuedKey((int)$asset->id, $version));
         }
+    }
 
+    /**
+     * @param \craft\queue\QueueInterface|\yii\queue\Queue $queue
+     */
+    private function generate(Asset $asset, int $version, $queue): void
+    {
         App::maxPowerCaptain();
         $grid = new TileGrid((int)$asset->getWidth(), (int)$asset->getHeight());
         $dir = TileStore::dir((int)$asset->id, $version);
@@ -43,6 +58,9 @@ class GenerateTiles extends BaseJob
         $source = $asset->getCopyOfFile();
 
         try {
+            if (!Craft::$app->getImages()->checkMemoryForImage($source, true)) {
+                throw new Exception("Asset $asset->id is too large to load in the available memory.");
+            }
             $raster = Craft::$app->getImages()->loadImage($source);
             if (!$raster instanceof Raster) {
                 throw new Exception("Asset $asset->id could not be loaded as a raster image.");
@@ -61,8 +79,9 @@ class GenerateTiles extends BaseJob
             }
             FileHelper::writeToFile("$tmp/size.json", Json::encode(['width' => $grid->width, 'height' => $grid->height]));
 
+            // Only finished versions: a numeric name. Temp dirs belong to other runs.
             foreach (glob(dirname($dir) . '/*', GLOB_ONLYDIR) ?: [] as $old) {
-                if ($old !== $tmp) {
+                if (ctype_digit(basename($old))) {
                     FileHelper::removeDirectory($old);
                 }
             }
@@ -73,6 +92,16 @@ class GenerateTiles extends BaseJob
                 FileHelper::removeDirectory($tmp);
             }
         }
+    }
+
+    public function getTtr(): int
+    {
+        return self::TTR;
+    }
+
+    public function canRetry($attempt, $error): bool
+    {
+        return $attempt < 2;
     }
 
     protected function defaultDescription(): ?string

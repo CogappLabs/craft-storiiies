@@ -4,13 +4,13 @@ namespace cogapp\storiiies;
 
 use cogapp\storiiies\fields\StoriiiesField;
 use cogapp\storiiies\iiif\TileStore;
-use cogapp\storiiies\models\Story;
-use craft\base\ElementInterface;
 use craft\base\Plugin;
 use craft\elements\Asset;
 use craft\events\ElementEvent;
 use craft\events\RegisterComponentTypesEvent;
 use craft\events\RegisterUrlRulesEvent;
+use craft\events\ReplaceAssetEvent;
+use craft\services\Assets;
 use craft\services\Elements;
 use craft\services\Fields;
 use craft\web\UrlManager;
@@ -41,22 +41,12 @@ class Storiiies extends Plugin
         );
 
         Event::on(
-            Elements::class,
-            Elements::EVENT_AFTER_SAVE_ELEMENT,
-            function(ElementEvent $event) {
-                $element = $event->element;
-                if ($element instanceof Asset) {
-                    // A replaced file needs new tiles only if a story already used the asset.
-                    if (TileStore::hasAnyVersion((int)$element->id)) {
-                        TileStore::queue($element);
-                    }
-                    return;
-                }
-                if ($element->propagating) {
-                    return;
-                }
-                foreach (self::storyAssets($element) as $asset) {
-                    TileStore::queue($asset);
+            Assets::class,
+            Assets::EVENT_AFTER_REPLACE_ASSET,
+            function(ReplaceAssetEvent $event) {
+                // Only assets a story has used have tiles to replace.
+                if (TileStore::hasAnyVersion((int)$event->asset->id)) {
+                    TileStore::queue($event->asset);
                 }
             }
         );
@@ -66,28 +56,20 @@ class Storiiies extends Plugin
             Elements::EVENT_AFTER_DELETE_ELEMENT,
             function(ElementEvent $event) {
                 if ($event->element instanceof Asset) {
-                    TileStore::remove((int)$event->element->id);
+                    // Trashed images stop being served, but restoring one brings its tiles back.
+                    TileStore::remove((int)$event->element->id, !$event->element->hardDelete);
                 }
             }
         );
-    }
 
-    /**
-     * @return list<Asset>
-     */
-    private static function storyAssets(ElementInterface $element): array
-    {
-        $assets = [];
-        foreach ($element->getFieldLayout()?->getCustomFields() ?? [] as $field) {
-            if (!$field instanceof StoriiiesField) {
-                continue;
+        Event::on(
+            Elements::class,
+            Elements::EVENT_AFTER_RESTORE_ELEMENT,
+            function(ElementEvent $event) {
+                if ($event->element instanceof Asset && TileStore::wasTrashed((int)$event->element->id)) {
+                    TileStore::queue($event->element);
+                }
             }
-            $story = $element->getFieldValue((string)$field->handle);
-            $asset = $story instanceof Story ? $story->getAsset() : null;
-            if ($asset !== null) {
-                $assets[] = $asset;
-            }
-        }
-        return $assets;
+        );
     }
 }

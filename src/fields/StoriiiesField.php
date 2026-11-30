@@ -2,6 +2,7 @@
 
 namespace cogapp\storiiies\fields;
 
+use cogapp\storiiies\iiif\TileStore;
 use cogapp\storiiies\models\Story;
 use cogapp\storiiies\web\assets\field\FieldAsset;
 use Craft;
@@ -150,6 +151,19 @@ class StoriiiesField extends Field
                 return $story instanceof Story && $story->hasImage() ? $story : null;
             },
         ];
+    }
+
+    public function afterElementSave(ElementInterface $element, bool $isNew): void
+    {
+        parent::afterElementSave($element, $isNew);
+        if ($element->propagating || !$element->isFieldDirty((string)$this->handle)) {
+            return;
+        }
+        $story = $element->getFieldValue((string)$this->handle);
+        $asset = $story instanceof Story ? $story->getAsset() : null;
+        if ($asset !== null) {
+            TileStore::queue($asset);
+        }
     }
 
     protected function searchKeywords(mixed $value, ElementInterface $element): string
