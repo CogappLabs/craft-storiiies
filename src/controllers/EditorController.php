@@ -25,7 +25,7 @@ class EditorController extends Controller
             return $this->asFailure(Craft::t('storiiies', 'The image asset no longer exists.'));
         }
         if (!TileStore::canTile($asset) || !$asset->getVolume()->getFs()->hasUrls) {
-            return $this->asFailure(Craft::t('storiiies', 'Choose a JPEG, PNG, WebP or TIFF image from a volume with public URLs.'));
+            return $this->asFailure(Craft::t('storiiies', 'Choose a raster image (not SVG) from a volume with public URLs.'));
         }
         return $this->asJson(StoriiiesField::assetPreview($asset));
     }

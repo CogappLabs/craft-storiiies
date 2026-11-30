@@ -1,8 +1,12 @@
 import { useRef } from "react";
 
+const modals = new Map<string, CraftModal>();
+const handlers = new Map<string, (elements: CraftElementInfo[]) => void>();
+
 /**
- * Opens Craft's asset selector modal, made once and reused, so repeated
- * clicks don't stack new modals. The latest onSelect is always the one called.
+ * Opens Craft's asset selector modal. One modal is shared per kind and set of
+ * sources, however many annotations or fields use it, and the selection goes
+ * to whichever caller opened it last.
  */
 export function useAssetModal(
   kind: "image" | "audio",
@@ -10,20 +14,25 @@ export function useAssetModal(
   sources: string[] | null,
   onSelect: (elements: CraftElementInfo[]) => void,
 ) {
-  const modal = useRef<CraftModal | null>(null);
   const latest = useRef(onSelect);
   latest.current = onSelect;
+  const key = JSON.stringify([kind, multiSelect, sources]);
 
   return () => {
-    if (modal.current) {
-      modal.current.show();
+    handlers.set(key, (elements) => latest.current(elements));
+    const modal = modals.get(key);
+    if (modal) {
+      modal.show();
       return;
     }
-    modal.current = Craft.createElementSelectorModal("craft\\elements\\Asset", {
-      multiSelect,
-      sources,
-      criteria: { kind: [kind] },
-      onSelect: (elements) => latest.current(elements),
-    });
+    modals.set(
+      key,
+      Craft.createElementSelectorModal("craft\\elements\\Asset", {
+        multiSelect,
+        sources,
+        criteria: { kind: [kind] },
+        onSelect: (elements) => handlers.get(key)?.(elements),
+      }),
+    );
   };
 }

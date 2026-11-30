@@ -6,6 +6,7 @@ use cogapp\storiiies\iiif\TileStore;
 use Craft;
 use craft\base\ElementInterface;
 use craft\base\Model;
+use craft\base\NestedElementInterface;
 use craft\elements\Asset;
 use craft\helpers\UrlHelper;
 
@@ -84,17 +85,24 @@ class Story extends Model
         $story->regionMarkers = (bool)($data['regionMarkers'] ?? false);
 
         $annotations = is_array($data['annotations'] ?? null) ? $data['annotations'] : [];
+        $seen = [];
         foreach ($annotations as $annotation) {
-            if (!is_array($annotation) || !is_string($annotation['id'] ?? null)) {
+            // IDs go into manifest IRIs, HTML ids and CSS selectors.
+            $id = $annotation['id'] ?? null;
+            if (!is_array($annotation) || !is_string($id) || !preg_match('/^[\w-]{1,64}$/', $id) || isset($seen[$id])) {
                 continue;
             }
+            $seen[$id] = true;
             $story->annotations[] = [
-                'id' => $annotation['id'],
-                ...$story->clampRect(
+                'id' => $id,
+                ...self::clampRect(
+                    $story->mode,
                     (int)round((float)($annotation['x'] ?? 0)),
                     (int)round((float)($annotation['y'] ?? 0)),
                     (int)round((float)($annotation['width'] ?? 0)),
                     (int)round((float)($annotation['height'] ?? 0)),
+                    $story->width,
+                    $story->height,
                 ),
                 'text' => is_string($annotation['text'] ?? null) ? $annotation['text'] : '',
                 'imageIds' => self::ids($annotation['imageIds'] ?? null),
@@ -113,22 +121,36 @@ class Story extends Model
      *
      * @return array{x: int, y: int, width: int, height: int}
      */
-    private function clampRect(int $x, int $y, int $width, int $height): array
+    public static function clampRect(string $mode, int $x, int $y, int $width, int $height, ?int $imageWidth, ?int $imageHeight): array
     {
-        if ($this->mode === 'pin') {
+        if ($mode === 'pin') {
             [$width, $height] = [0, 0];
         } else {
             [$width, $height] = [max(1, $width), max(1, $height)];
         }
         $x = max(0, $x);
         $y = max(0, $y);
-        if ($this->width !== null && $this->height !== null) {
-            $width = min($width, $this->width);
-            $height = min($height, $this->height);
-            $x = min($x, $this->width - $width);
-            $y = min($y, $this->height - $height);
+        if ($imageWidth !== null && $imageHeight !== null) {
+            $width = min($width, $imageWidth);
+            $height = min($height, $imageHeight);
+            $x = min($x, $imageWidth - $width);
+            $y = min($y, $imageHeight - $height);
         }
         return ['x' => max(0, $x), 'y' => max(0, $y), 'width' => $width, 'height' => $height];
+    }
+
+    /**
+     * The annotations kept on an image of this size, which can differ from the
+     * size the editor saved with once an asset's file is replaced.
+     *
+     * @return list<array{id: string, x: int, y: int, width: int, height: int, text: string, imageIds: list<int>, audioIds: list<int>, youtubeId: string|null}>
+     */
+    public function annotationsWithin(int $imageWidth, int $imageHeight): array
+    {
+        return array_map(fn(array $a) => [
+            ...$a,
+            ...self::clampRect($this->mode, $a['x'], $a['y'], $a['width'], $a['height'], $imageWidth, $imageHeight),
+        ], $this->annotations);
     }
 
     /**
@@ -219,7 +241,8 @@ class Story extends Model
     {
         $asset = $this->getAsset();
         if ($asset !== null) {
-            return TileStore::serviceUrl($asset, $this->tilesFs, $this->element?->siteId);
+            $version = TileStore::servingVersion($asset, $this->tilesFs) ?? TileStore::version($asset);
+            return TileStore::serviceUrl((int)$asset->id, $version, $this->tilesFs, $this->element?->siteId);
         }
         if ($this->infoJsonUrl !== null) {
             return preg_replace('#/?(info\.json)?$#', '', $this->infoJsonUrl);
@@ -244,9 +267,10 @@ class Story extends Model
     }
 
     /**
-     * Null until the element is saved, because the URL needs its UID. A draft or
-     * revision gets its own ID as a parameter, which only users who can view
-     * it can load.
+     * Null until the element is saved, because the URL needs its UID. Anything
+     * other than the live element (a draft, a revision, or a Matrix entry
+     * edited inside its owner's draft) adds its own ID, which only users who
+     * can view it can load.
      */
     public function getManifestUrl(): ?string
     {
@@ -254,16 +278,26 @@ class Story extends Model
         if ($uid === null || $this->fieldHandle === null || !$this->hasImage()) {
             return null;
         }
-        $params = array_filter([
-            'draftId' => $this->element->draftId,
-            'revisionId' => $this->element->revisionId,
-        ]);
+        $params = self::isCanonicalChain($this->element) ? null : ['elementId' => $this->element->id];
         return UrlHelper::siteUrl(
             "storiiies/manifest/$uid/$this->fieldHandle",
-            $params ?: null,
+            $params,
             null,
             $this->element->siteId,
         );
+    }
+
+    /**
+     * Whether the element and every owner above it are canonical: no drafts, revisions or derivatives.
+     */
+    public static function isCanonicalChain(ElementInterface $element): bool
+    {
+        for ($el = $element; $el !== null; $el = $el instanceof NestedElementInterface ? $el->getOwner() : null) {
+            if ($el->getIsDraft() || $el->getIsRevision() || $el->getIsDerivative()) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /**
@@ -299,7 +333,7 @@ class Story extends Model
                 if ($asset === null) {
                     $this->addError($attribute, Craft::t('storiiies', 'The image asset no longer exists.'));
                 } elseif (!TileStore::canTile($asset) || !$asset->getVolume()->getFs()->hasUrls) {
-                    $this->addError($attribute, Craft::t('storiiies', 'Choose a JPEG, PNG, WebP or TIFF image from a volume with public URLs.'));
+                    $this->addError($attribute, Craft::t('storiiies', 'Choose a raster image (not SVG) from a volume with public URLs.'));
                 }
             }],
         ];

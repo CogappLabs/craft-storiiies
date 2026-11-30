@@ -366,11 +366,6 @@ export default function Editor({
           <fieldset
             className="radio-group storiiies-mode"
             disabled={story.annotations.length > 0}
-            title={
-              story.annotations.length > 0
-                ? t("Delete all annotations to change the type")
-                : undefined
-            }
           >
             <legend className="visually-hidden">{t("Annotation type")}</legend>
             {(["region", "pin"] as const).map((mode) => (
@@ -379,6 +374,8 @@ export default function Editor({
                   type="radio"
                   className="radio"
                   name={`${inputId}-mode`}
+                  // A form that doesn't exist, so the radios group but aren't posted with the entry.
+                  form={`${inputId}-mode-form`}
                   id={`${inputId}-mode-${mode}`}
                   checked={story.mode === mode}
                   onChange={() => update({ mode })}
@@ -389,6 +386,11 @@ export default function Editor({
               </div>
             ))}
           </fieldset>
+          {story.annotations.length > 0 && (
+            <span className="light smalltext storiiies-mode-hint">
+              {t("Delete all annotations to change the type")}
+            </span>
+          )}
           <button
             type="button"
             className={`btn add icon ${placing ? "active" : "submit"}`}

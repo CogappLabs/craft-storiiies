@@ -81,7 +81,7 @@ for (const el of document.querySelectorAll("[data-storiiies-manifest]")) {
 
 With several stories on one page, for example in a Matrix field, pass `useUrlHash: false` so the viewers don't compete for the URL's `#annotation-N`.
 
-In Live Preview and on drafts, `manifestUrl` carries the draft's ID and only loads for users who can view that draft.
+In Live Preview and on drafts, including Matrix entries edited inside a draft, `manifestUrl` carries the element's ID and only loads for users who can view it. A story inside a disabled or draft owner isn't public.
 
 The field is also available in GraphQL as a `StoriiiesStory` with `manifestUrl`, `mode`, `summary`, `annotationCount` and `viewerOptions` (JSON).
 
@@ -97,7 +97,13 @@ When an element with a story is saved, a queue job cuts the image into 512px til
 - On this server, tiles live in `storage/storiiies/tiles/{assetId}/{version}` and the plugin's controller reads them. Keep `storage/storiiies` out of version control, as the rest of `storage` usually is.
 - On a filesystem, they live under `{assetId}/{version}` with a static `info.json`, and the manifest points viewers at the filesystem's URL.
 
-Requests never resize anything, and only assets used by a saved story get tiles. Until the job has run, the manifest answers 503 with `Retry-After`. Trashing an asset removes its tiles; restoring it makes them again.
+Requests never resize anything, and only images a field allows and the author can view get tiles. Until the first version is ready, the manifest answers 503 with `Retry-After`; when a file is replaced, the previous version keeps serving until the new one is ready. An image that fails to tile is retried after an hour. Trashing an asset removes its tiles; restoring it makes them again.
+
+The tile filesystem should be used only for tiles. After moving a field to another filesystem, remove the old tiles with:
+
+```bash
+php craft storiiies/tiles/clear --target=local          # or --target=<filesystem handle>
+```
 
 ## Manifest output
 

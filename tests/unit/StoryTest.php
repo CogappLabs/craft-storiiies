@@ -91,6 +91,33 @@ class StoryTest extends TestCase
         $this->assertNull(Story::fromArray(['infoJsonUrl' => 'https://x.test/info.json', 'serviceType' => 'Nope'])->serviceType);
     }
 
+    public function testUnsafeAndDuplicateAnnotationIdsAreDropped(): void
+    {
+        $story = Story::fromArray(['annotations' => [
+            ['id' => 'ok-1'],
+            ['id' => 'ok-1'],
+            ['id' => '"><script>'],
+            ['id' => str_repeat('a', 65)],
+        ]]);
+
+        $this->assertSame(['ok-1'], array_column($story->annotations, 'id'));
+    }
+
+    public function testAnnotationsWithinClampToTheRealImageSize(): void
+    {
+        // Saved against a 1000x500 image whose file was then replaced with a 400x300 one.
+        $story = Story::fromArray([
+            'infoJsonUrl' => 'https://example.org/iiif/a/info.json',
+            'width' => 1000,
+            'height' => 500,
+            'annotations' => [['id' => 'a', 'x' => 800, 'y' => 400, 'width' => 100, 'height' => 50]],
+        ]);
+
+        $within = $story->annotationsWithin(400, 300);
+
+        $this->assertSame([300, 250, 100, 50], [$within[0]['x'], $within[0]['y'], $within[0]['width'], $within[0]['height']]);
+    }
+
     public function testStorageRoundTrips(): void
     {
         $data = [

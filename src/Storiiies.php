@@ -4,6 +4,7 @@ namespace cogapp\storiiies;
 
 use cogapp\storiiies\fields\StoriiiesField;
 use cogapp\storiiies\iiif\TileStore;
+use Craft;
 use craft\base\Plugin;
 use craft\elements\Asset;
 use craft\events\ElementEvent;
@@ -14,6 +15,7 @@ use craft\services\Assets;
 use craft\services\Elements;
 use craft\services\Fields;
 use craft\web\UrlManager;
+use Throwable;
 use yii\base\Event;
 
 class Storiiies extends Plugin
@@ -44,10 +46,11 @@ class Storiiies extends Plugin
             Assets::class,
             Assets::EVENT_AFTER_REPLACE_ASSET,
             function(ReplaceAssetEvent $event) {
-                // Only replace tiles where a story has published them.
-                foreach (TileStore::targets() as $fsHandle) {
-                    if (TileStore::hasAnyVersion((int)$event->asset->id, $fsHandle)) {
-                        TileStore::queue($event->asset, $fsHandle);
+                // Re-cut only where tiles are published and a field still publishes there.
+                $targets = TileStore::targets();
+                foreach (TileStore::publishedTargets((int)$event->asset->id) as $fsHandle) {
+                    if (in_array($fsHandle, $targets, true)) {
+                        self::safely(fn() => TileStore::queue($event->asset, $fsHandle));
                     }
                 }
             }
@@ -59,7 +62,7 @@ class Storiiies extends Plugin
             function(ElementEvent $event) {
                 if ($event->element instanceof Asset) {
                     // Trashed images stop being served, but restoring one brings its tiles back.
-                    TileStore::remove($event->element, !$event->element->hardDelete);
+                    self::safely(fn() => TileStore::remove($event->element, !$event->element->hardDelete));
                 }
             }
         );
@@ -70,10 +73,23 @@ class Storiiies extends Plugin
             function(ElementEvent $event) {
                 if ($event->element instanceof Asset) {
                     foreach (TileStore::takeTrashedTargets((int)$event->element->id) as $fsHandle) {
-                        TileStore::queue($event->element, $fsHandle);
+                        self::safely(fn() => TileStore::queue($event->element, $fsHandle));
                     }
                 }
             }
         );
+    }
+
+    /**
+     * Tile housekeeping must never stop an asset being saved, replaced or deleted,
+     * e.g. when a field names a filesystem that has since been deleted.
+     */
+    private static function safely(callable $fn): void
+    {
+        try {
+            $fn();
+        } catch (Throwable $e) {
+            Craft::error("Storiiies tiles: {$e->getMessage()}", __METHOD__);
+        }
     }
 }

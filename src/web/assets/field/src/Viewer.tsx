@@ -238,6 +238,7 @@ export default function Viewer({
 
       if (isSelected && !readOnly) {
         shape.setAttribute("tabindex", "0");
+        shape.setAttribute("role", "button");
         shape.setAttribute(
           "aria-label",
           mode === "region"

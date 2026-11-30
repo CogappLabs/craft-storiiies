@@ -10,9 +10,9 @@ use craft\helpers\App;
 use craft\helpers\FileHelper;
 use craft\image\Raster;
 use craft\queue\BaseJob;
-use Imagine\Image\Box;
-use Imagine\Image\Point;
+use Imagine\Gd\Image as ImagineGdImage;
 use Imagine\Imagick\Image as ImagickImage;
+use Throwable;
 use yii\base\Exception;
 use yii\queue\RetryableJobInterface;
 
@@ -43,8 +43,11 @@ class GenerateTiles extends BaseJob implements RetryableJobInterface
             if (TileStore::canTile($asset) && !TileStore::isReady((int)$asset->id, $version, $this->fsHandle)) {
                 $this->generate($asset, $version, $queue);
             }
+        } catch (Throwable $e) {
+            // Stops viewers' retries from queueing the same failing decode over and over.
+            TileStore::markFailed((int)$asset->id, $version, $this->fsHandle);
+            throw $e;
         } finally {
-            // However the run ends, a later request may queue it again.
             Craft::$app->getCache()?->delete(TileStore::queuedKey((int)$asset->id, $version, $this->fsHandle));
         }
     }
@@ -70,7 +73,6 @@ class GenerateTiles extends BaseJob implements RetryableJobInterface
     private function generate(Asset $asset, int $version, $queue): void
     {
         App::maxPowerCaptain();
-        $grid = new TileGrid((int)$asset->getWidth(), (int)$asset->getHeight());
         // Local tiles are built beside their final folder, so publishing is a rename.
         $tmp = $this->fsHandle === null
             ? TileStore::localDir((int)$asset->id, $version) . '.' . uniqid() . '.tmp'
@@ -85,6 +87,8 @@ class GenerateTiles extends BaseJob implements RetryableJobInterface
             if (!$raster instanceof Raster) {
                 throw new Exception("Asset $asset->id could not be loaded as a raster image.");
             }
+            // The decoded image, not the database's record of it, is what gets cut.
+            $grid = new TileGrid($raster->getWidth(), $raster->getHeight());
 
             $files = $grid->files();
             $scaleFactors = $grid->scaleFactors();
@@ -98,7 +102,7 @@ class GenerateTiles extends BaseJob implements RetryableJobInterface
             }
 
             $this->setProgress($queue, count($scaleFactors) / (count($scaleFactors) + 1));
-            TileStore::publish($asset, $tmp, $grid, $this->fsHandle);
+            TileStore::publish($asset, $version, $tmp, $grid, $this->fsHandle);
         } finally {
             FileHelper::unlink($source);
             if (is_dir($tmp)) {
@@ -116,16 +120,23 @@ class GenerateTiles extends BaseJob implements RetryableJobInterface
         foreach ($files as $path => $crop) {
             $file = "$dir/$path/0/default.jpg";
             FileHelper::createDirectory(dirname($file));
-            // getImageRegion avoids cloning the whole level for every tile.
+            // Both crop from the level in place rather than copying it for every tile.
             if ($image instanceof ImagickImage) {
                 $region = $image->getImagick()->getImageRegion($crop['width'], $crop['height'], $crop['x'], $crop['y']);
                 $region->setImageFormat('jpeg');
                 $region->setImageCompressionQuality(self::JPEG_QUALITY);
                 $region->writeImage($file);
                 $region->clear();
+            } elseif ($image instanceof ImagineGdImage) {
+                $gd = $image->getGdResource();
+                if (!$gd instanceof \GdImage) {
+                    throw new Exception('The GD image could not be read.');
+                }
+                $region = imagecrop($gd, ['x' => $crop['x'], 'y' => $crop['y'], 'width' => $crop['width'], 'height' => $crop['height']])
+                    ?: throw new Exception("Couldn't crop $path.");
+                imagejpeg($region, $file, self::JPEG_QUALITY);
             } else {
-                $image->copy()->crop(new Point($crop['x'], $crop['y']), new Box($crop['width'], $crop['height']))
-                    ->save($file, ['jpeg_quality' => self::JPEG_QUALITY]);
+                throw new Exception('Tiles need the Imagick or GD image driver.');
             }
         }
     }

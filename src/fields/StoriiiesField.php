@@ -15,6 +15,7 @@ use craft\helpers\Html;
 use craft\helpers\Json;
 use GraphQL\Type\Definition\ObjectType;
 use GraphQL\Type\Definition\Type;
+use Throwable;
 use yii\db\Schema;
 
 class StoriiiesField extends Field
@@ -147,8 +148,8 @@ class StoriiiesField extends Field
                     if (!$story->validate()) {
                         $element->addError("field:$handle", implode(' ', $story->getErrorSummary(false)));
                     }
-                    $volumeUid = $story->getAsset()?->getVolume()->uid;
-                    if ($volumeUid !== null && $this->volumes !== '*' && !in_array($volumeUid, (array)$this->volumes, true)) {
+                    $asset = $story->getAsset();
+                    if ($asset !== null && !$this->allowsAsset($asset)) {
                         $element->addError("field:$handle", Craft::t('storiiies', 'Choose an image from one of this field’s volumes.'));
                     }
                 },
@@ -197,9 +198,26 @@ class StoriiiesField extends Field
         }
         $story = $element->getFieldValue((string)$this->handle);
         $asset = $story instanceof Story ? $story->getAsset() : null;
-        if ($asset !== null) {
-            TileStore::queue($asset, $this->tilesFs === '' ? null : $this->tilesFs);
+        // Drafts skip validation, so publishing checks the image itself: tiles are public.
+        $user = Craft::$app->getUser()->getIdentity();
+        if ($asset === null || !$this->allowsAsset($asset) || ($user !== null && !Craft::$app->getElements()->canView($asset, $user))) {
+            return;
         }
+        try {
+            TileStore::queue($asset, $this->tilesFs === '' ? null : $this->tilesFs);
+        } catch (Throwable $e) {
+            Craft::error("Couldn't queue tiles for asset $asset->id: {$e->getMessage()}", __METHOD__);
+        }
+    }
+
+    /**
+     * Whether this field may publish the asset: from a volume with public URLs, and one of the field's volumes.
+     */
+    public function allowsAsset(Asset $asset): bool
+    {
+        $volume = $asset->getVolume();
+        return $volume->getFs()->hasUrls
+            && ($this->volumes === '*' || in_array($volume->uid, (array)$this->volumes, true));
     }
 
     protected function searchKeywords(mixed $value, ElementInterface $element): string

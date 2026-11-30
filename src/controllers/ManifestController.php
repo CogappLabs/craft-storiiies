@@ -6,8 +6,11 @@ use cogapp\storiiies\fields\StoriiiesField;
 use cogapp\storiiies\iiif\TileStore;
 use cogapp\storiiies\models\Story;
 use Craft;
+use craft\base\Element;
 use craft\base\ElementInterface;
+use craft\base\NestedElementInterface;
 use craft\elements\Asset;
+use craft\elements\Entry;
 use craft\helpers\Html;
 use craft\helpers\Json;
 use craft\helpers\UrlHelper;
@@ -24,9 +27,9 @@ class ManifestController extends Controller
 {
     protected array|bool|int $allowAnonymous = true;
 
-    public function actionIndex(string $elementUid, string $fieldHandle, ?int $draftId = null, ?int $revisionId = null): Response
+    public function actionIndex(string $elementUid, string $fieldHandle, ?int $elementId = null): Response
     {
-        $element = $this->findElement($elementUid, $draftId, $revisionId);
+        $element = $this->findElement($elementUid, $elementId);
         $field = $element->getFieldLayout()?->getFieldByHandle($fieldHandle);
         $story = $field instanceof StoriiiesField ? $element->getFieldValue($fieldHandle) : null;
 
@@ -35,13 +38,13 @@ class ManifestController extends Controller
         if (!$story instanceof Story || $serviceUrl === null || $size === null) {
             throw new NotFoundHttpException('Story not found');
         }
-        $this->requireTiles($story);
+        $this->requireTiles($story, $field);
         [$width, $height] = $size;
         $language = $element->getSite()->language;
+        $siteId = (int)$element->siteId;
 
         $id = (string)$story->getManifestUrl();
-        $canvasId = UrlHelper::removeParam($id, 'draftId');
-        $canvasId = UrlHelper::removeParam($canvasId, 'revisionId') . '/canvas/1';
+        $canvasId = UrlHelper::removeParam($id, 'elementId') . '/canvas/1';
         $isV2 = $story->serviceType === 'ImageService2';
 
         $media = $story->getMediaAssets();
@@ -49,7 +52,7 @@ class ManifestController extends Controller
             'id' => "$canvasId/annotations/{$annotation['id']}",
             'type' => 'Annotation',
             'motivation' => 'commenting',
-            'body' => $this->annotationBody($annotation, $media, $language),
+            'body' => $this->annotationBody($annotation, $media, $language, $siteId),
             'target' => $story->mode === 'pin'
                 ? [
                     'type' => 'SpecificResource',
@@ -58,7 +61,7 @@ class ManifestController extends Controller
                     'selector' => ['type' => 'PointSelector', 'x' => $annotation['x'], 'y' => $annotation['y']],
                 ]
                 : "$canvasId#xywh={$annotation['x']},{$annotation['y']},{$annotation['width']},{$annotation['height']}",
-        ], $story->annotations);
+        ], $story->annotationsWithin($width, $height));
 
         $canvas = [
             'id' => $canvasId,
@@ -119,46 +122,77 @@ class ManifestController extends Controller
     }
 
     /**
-     * The live element, or a draft or revision of it for a user who may view that.
+     * The live element, or, with an element ID, a draft, revision or Matrix
+     * entry edited inside its owner's draft, for a user who may view it.
      */
-    private function findElement(string $elementUid, ?int $draftId, ?int $revisionId): ElementInterface
+    private function findElement(string $elementUid, ?int $elementId): ElementInterface
     {
-        /** @var class-string<ElementInterface>|null $elementType */
-        $elementType = Craft::$app->getElements()->getElementTypeByUid($elementUid);
-        if ($elementType === null) {
-            throw new NotFoundHttpException('Story not found');
-        }
-        $query = $elementType::find()->siteId(Craft::$app->getSites()->getCurrentSite()->id);
+        $elements = Craft::$app->getElements();
+        $siteId = Craft::$app->getSites()->getCurrentSite()->id;
 
-        if ($draftId === null && $revisionId === null) {
-            $element = $query->uid($elementUid)->one();
-        } else {
-            $query = $draftId !== null ? $query->draftId($draftId) : $query->revisionId($revisionId);
-            $element = $query->status(null)->one();
-            $user = Craft::$app->getUser()->getIdentity();
-            if ($element instanceof ElementInterface
-                && ($element->getCanonicalUid() !== $elementUid || $user === null || !Craft::$app->getElements()->canView($element, $user))) {
-                throw new ForbiddenHttpException('You can’t view this draft.');
+        if ($elementId === null) {
+            /** @var class-string<ElementInterface>|null $elementType */
+            $elementType = $elements->getElementTypeByUid($elementUid);
+            $element = $elementType ? $elementType::find()->uid($elementUid)->siteId($siteId)->one() : null;
+            // A Matrix entry is live only if every owner above it is too.
+            if (!$element instanceof ElementInterface || !self::isPublic($element)) {
+                throw new NotFoundHttpException('Story not found');
             }
+            return $element;
         }
 
-        if (!$element instanceof ElementInterface) {
+        $element = $elements->getElementById($elementId, null, $siteId, [
+            'status' => null,
+            'drafts' => null,
+            'provisionalDrafts' => null,
+            'revisions' => null,
+        ]);
+        $user = Craft::$app->getUser()->getIdentity();
+        if (!$element instanceof ElementInterface || $element->getCanonicalUid() !== $elementUid) {
             throw new NotFoundHttpException('Story not found');
+        }
+        if ($user === null || !$elements->canView($element, $user)) {
+            throw new ForbiddenHttpException('You can’t view this draft.');
         }
         return $element;
     }
 
+    private static function isPublic(ElementInterface $element): bool
+    {
+        for ($el = $element; $el !== null; $el = $el instanceof NestedElementInterface ? $el->getOwner() : null) {
+            if ($el->getIsDraft() || $el->getIsRevision() || !in_array($el->getStatus(), [Element::STATUS_ENABLED, Entry::STATUS_LIVE], true)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     /**
-     * Tiles are made by a queue job after the story is saved, so a viewer that
-     * gets here first is told to retry rather than shown a broken image.
+     * Tiles are made by a queue job after the story is saved. Until any
+     * version is ready, a viewer is told to retry; while a replaced file's new
+     * tiles are cut, the previous version keeps serving.
      */
-    private function requireTiles(Story $story): void
+    private function requireTiles(Story $story, StoriiiesField $field): void
     {
         $asset = $story->getAsset();
-        if ($asset === null || TileStore::isReady((int)$asset->id, TileStore::version($asset), $story->getTilesFs())) {
+        if ($asset === null) {
             return;
         }
-        TileStore::queue($asset, $story->getTilesFs());
+        if (!$field->allowsAsset($asset) || !TileStore::canTile($asset)) {
+            throw new NotFoundHttpException('Image not available');
+        }
+        $fsHandle = $story->getTilesFs();
+        $version = TileStore::version($asset);
+        $serving = TileStore::servingVersion($asset, $fsHandle);
+        if ($serving !== $version) {
+            TileStore::queue($asset, $fsHandle);
+        }
+        if ($serving !== null) {
+            return;
+        }
+        if (TileStore::hasFailed((int)$asset->id, $version, $fsHandle)) {
+            throw new NotFoundHttpException('The image could not be prepared.');
+        }
         $this->response->getHeaders()
             ->set('Retry-After', '10')
             ->set('Cache-Control', 'no-store');
@@ -173,13 +207,14 @@ class ManifestController extends Controller
      * @param array<int, Asset> $media
      * @return array<string, mixed>|list<array<string, mixed>>
      */
-    private function annotationBody(array $annotation, array $media, string $language): array
+    private function annotationBody(array $annotation, array $media, string $language, int $siteId): array
     {
         $html = $annotation['text'] === '' ? '' : '<p>' . nl2br(Html::encode($annotation['text']), false) . '</p>';
         foreach ($annotation['imageIds'] as $id) {
-            $url = isset($media[$id]) ? $media[$id]->getUrl(['width' => 1200], true) : null;
+            // Not generated now: an anonymous request mustn't trigger image work.
+            $url = isset($media[$id]) ? $media[$id]->getUrl(['width' => 1200]) : null;
             if ($url !== null) {
-                $html .= '<p>' . Html::img($this->absoluteUrl($url), ['alt' => (string)$media[$id]->alt]) . '</p>';
+                $html .= '<p>' . Html::img(TileStore::absoluteUrl($url, $siteId), ['alt' => (string)$media[$id]->alt]) . '</p>';
             }
         }
         $textBody = [
@@ -194,7 +229,7 @@ class ManifestController extends Controller
             $audio = $media[$id] ?? null;
             $url = $audio?->kind === Asset::KIND_AUDIO ? $audio->getUrl() : null;
             if ($url !== null) {
-                $bodies[] = ['type' => 'Sound', 'id' => $this->absoluteUrl($url), 'format' => $audio->getMimeType()];
+                $bodies[] = ['type' => 'Sound', 'id' => TileStore::absoluteUrl($url, $siteId), 'format' => $audio->getMimeType()];
             }
         }
 
@@ -216,13 +251,5 @@ class ManifestController extends Controller
         }
 
         return $bodies ? [$textBody, ...$bodies] : $textBody;
-    }
-
-    /**
-     * Volumes can have root-relative URLs, which an external viewer would resolve against its own host.
-     */
-    private function absoluteUrl(string $url): string
-    {
-        return UrlHelper::isAbsoluteUrl($url) ? $url : UrlHelper::siteUrl($url);
     }
 }

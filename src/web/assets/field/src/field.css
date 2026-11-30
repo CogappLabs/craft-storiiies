@@ -232,3 +232,7 @@ button.storiiies-place-layer:focus-visible {
 .storiiies-place-hint {
   display: block;
 }
+
+.storiiies-mode-hint {
+  margin-inline-end: auto;
+}
