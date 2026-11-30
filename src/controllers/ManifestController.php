@@ -15,6 +15,7 @@ use craft\helpers\Html;
 use craft\helpers\Json;
 use craft\helpers\UrlHelper;
 use craft\web\Controller;
+use yii\base\InvalidConfigException;
 use yii\web\ForbiddenHttpException;
 use yii\web\HttpException;
 use yii\web\NotFoundHttpException;
@@ -33,12 +34,18 @@ class ManifestController extends Controller
         $field = $element->getFieldLayout()?->getFieldByHandle($fieldHandle);
         $story = $field instanceof StoriiiesField ? $element->getFieldValue($fieldHandle) : null;
 
-        $serviceUrl = $story instanceof Story ? $story->getImageServiceUrl() : null;
-        $size = $story instanceof Story ? $story->getImageSize() : null;
-        if (!$story instanceof Story || $serviceUrl === null || $size === null) {
-            throw new NotFoundHttpException('Story not found');
+        try {
+            $serviceUrl = $story instanceof Story ? $story->getImageServiceUrl() : null;
+            $size = $story instanceof Story ? $story->getImageSize() : null;
+            if (!$story instanceof Story || $serviceUrl === null || $size === null) {
+                throw new NotFoundHttpException('Story not found');
+            }
+            $this->requireTiles($story, $field);
+        } catch (InvalidConfigException $e) {
+            // E.g. the field names a tile filesystem that has been deleted.
+            Craft::error("Storiiies manifest for $elementUid/$fieldHandle: {$e->getMessage()}", __METHOD__);
+            throw new NotFoundHttpException('The image isn’t available.');
         }
-        $this->requireTiles($story, $field);
         [$width, $height] = $size;
         $language = $element->getSite()->language;
         $siteId = (int)$element->siteId;
@@ -116,8 +123,9 @@ class ManifestController extends Controller
         $response->getHeaders()
             ->set('Content-Type', 'application/ld+json;profile="http://iiif.io/api/presentation/3/context.json"')
             ->set('Access-Control-Allow-Origin', '*')
-            // Live manifests change only when an author saves; drafts are per user.
-            ->set('Cache-Control', $element->getIsDraft() || $element->getIsRevision() ? 'private, no-store' : 'public, max-age=60');
+            // Live manifests change only when an author saves. Anything loaded by element ID is
+            // per user, including Matrix entries that aren't drafts themselves but sit in one.
+            ->set('Cache-Control', $elementId !== null ? 'private, no-store' : 'public, max-age=60');
         return $response;
     }
 
