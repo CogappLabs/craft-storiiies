@@ -28,8 +28,9 @@
   min-width: 0;
 }
 
-.storiiies-mode {
+.storiiies-mode.radio-group {
   display: flex;
+  flex-direction: row;
   gap: var(--m);
   margin: 0;
   padding: 0;
