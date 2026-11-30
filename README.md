@@ -46,9 +46,9 @@ The manifest uses the entry title as its label.
 | URL | What it serves |
 | --- | --- |
 | `/storiiies/manifest/{entryUid}/{fieldHandle}` | The IIIF manifest for the live entry |
-| `/storiiies/iiif/{assetId}/info.json` | An image asset as a IIIF Image API 3 level 0 service |
+| `/storiiies/iiif/{assetId}-{version}/info.json` | An image asset as a IIIF Image API 3 level 0 service |
 
-Asset images are served as 512px tiles at halving scale factors, so a viewer only downloads the part of a large image it shows. Nothing is made in advance: the first request at a scale resizes the asset to that scale and cuts all its tiles in one pass, which takes a few seconds for the full resolution of a large image. After that, tiles come from the cache in `storage/runtime/storiiies`, keyed by the asset's modified date. Requests off the tile grid get a 404. Only assets in volumes with public URLs are served.
+Asset images are served as 512px tiles at halving scale factors, so a viewer only downloads the part of a large image it shows. The tiles are cut by a queue job when an element with a story is saved, and stored in `storage/storiiies/tiles/{assetId}/{version}`, where the version is the asset's modified time. Requests only ever read those files: an asset no story uses has no tiles to serve, and nothing is resized on request. Until the job has run, the manifest answers 503 with `Retry-After`. Replacing an asset's file queues new tiles and removes the old version; deleting the asset removes its tiles.
 
 ### Templates
 
