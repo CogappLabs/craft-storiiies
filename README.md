@@ -107,4 +107,8 @@ composer test       # PHPUnit
 
 ## Licence
 
-MIT
+MIT, for the code.
+
+## Credits
+
+The screenshots show the Göttingen market square photo from the IIIF Image API reference images, by Glen Robson, IIIF Technical Coordinator, licensed [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/) (credited in the [IIIF Cookbook](https://iiif.io/api/cookbook/recipe/0008-rights/)). The screenshots in `docs/screenshots` are shared under the same licence. The small Callanish Stones thumbnail is a photo from [Unsplash](https://unsplash.com/license).
